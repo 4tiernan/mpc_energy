@@ -112,8 +112,8 @@ for idx, row in enumerate(rows):
                 key=f"ev_plug_fc_{idx}",
                 help=(
                     "Predicts when the EV will be plugged in from its plugged in history, averaged for each day of the week. "
-                    "The plan then only charges when the EV is expected to be plugged in, and charges enough beforehand to keep it "
-                    "above the Min Battery SOC while it's away, while still charging at the best times. "
+                    "The EV still charges whenever it's actually plugged in; the forecast is used to plan ahead, so the EV is charged "
+                    "enough before it's expected to leave to stay above the Min Battery SOC while it's away, while still charging at the best times. "
                     "When off, the plan assumes the EV stays plugged in (or unplugged) as it is now. "
                     "Uses the plugged in entity's Home Assistant history, which is kept for 10 days by default "
                     "(increase the recorder's purge_keep_days to use more weeks). Needs at least 7 days of history."

@@ -20,10 +20,33 @@ class EVCharger(ABC):
         self.charging_mode = "Charging Disabled"
         self.debias_load = debias_load # Whether to debias the home load history to the EV charger load history, IE is the charger power counted in the home load power. 
         self.last_update_error_time = 0.0
+        self.guest_mode = False # When True, a guest EV is assumed to be connected regardless of the plugged in entity
         self.car_plugged_in = False
 
         logger.debug(f"Initialized EV Charger '{self.name}' with min_charge_power_kw={self.min_charge_power_kw} kW, max_charge_power_kw={self.max_charge_power_kw} kW, debias_load={self.debias_load}")
-    
+
+    @property
+    def car_plugged_in(self) -> bool:
+        """
+        Whether a car is connected. In guest mode a guest EV is assumed to be connected, since the
+        configured plugged in entity may belong to the home EV rather than the charger.
+        Subclasses set this from their plugged in entity, which stores the raw reading in home_car_plugged_in.
+        """
+        return True if self.guest_mode else self.home_car_plugged_in
+
+    @car_plugged_in.setter
+    def car_plugged_in(self, value: bool):
+        self.home_car_plugged_in = bool(value)
+
+    def set_guest_mode(self, enabled: bool):
+        """Enable or disable guest EV mode."""
+        enabled = bool(enabled)
+        if enabled != self.guest_mode:
+            logger.info(f"EV Charger '{self.name}': Guest EV mode {'enabled' if enabled else 'disabled'}.")
+            if enabled and getattr(self, "charger_model", "") == "Tesla API":
+                logger.warning(f"EV Charger '{self.name}' uses the Tesla API charger model, which controls the home Tesla rather than the charger. A guest EV can't be controlled with this charger model.")
+        self.guest_mode = enabled
+
     def set_target_charge_rate(self, kw: float, charging_mode: str):
         """
         Sets the charging rate of the EV charger in kW.

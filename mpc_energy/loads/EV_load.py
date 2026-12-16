@@ -12,6 +12,9 @@ class EVLoad(OptionalLoad):
     EV_MODE_SOLAR_SMART = "Solar Smart"
     EV_MODE_READY_BY_TIME = "Ready by Time"
     EV_MODE_FORCE_ON = "Force On"
+    EV_MODE_GUEST_SOLAR_SMART = "Guest Solar Smart"
+    EV_MODE_GUEST_FORCE_ON = "Guest Force On"
+    GUEST_MODES = (EV_MODE_GUEST_SOLAR_SMART, EV_MODE_GUEST_FORCE_ON)
 
     def __init__(
         self,
@@ -84,6 +87,8 @@ class EVLoad(OptionalLoad):
                 self.EV_MODE_SOLAR_SMART,
                 self.EV_MODE_READY_BY_TIME,
                 self.EV_MODE_FORCE_ON,
+                self.EV_MODE_GUEST_SOLAR_SMART,
+                self.EV_MODE_GUEST_FORCE_ON,
             ]
         )
         self.ev_charging_mode_selector.set_state(self.EV_MODE_SOLAR_SMART)
@@ -112,6 +117,7 @@ class EVLoad(OptionalLoad):
             
         current_mode = self.ev_charging_mode_selector.state
         current_time = self.ready_by_time_selector.state
+        self._sync_guest_mode()
         
         if not hasattr(self, "_last_mqtt_mode"):
             self._last_mqtt_mode = current_mode
@@ -195,11 +201,43 @@ class EVLoad(OptionalLoad):
             self.EV_MODE_SOLAR_SMART,
             self.EV_MODE_READY_BY_TIME,
             self.EV_MODE_FORCE_ON,
+            self.EV_MODE_GUEST_SOLAR_SMART,
+            self.EV_MODE_GUEST_FORCE_ON,
         }
         if(mode not in allowed_modes):
             logger.warning(f"Unknown EV charging mode '{mode}', defaulting to '{self.EV_MODE_SOLAR_SMART}'.")
             mode = self.EV_MODE_SOLAR_SMART
         return mode
+
+    def _is_guest_mode(self, mode: str | None = None) -> bool:
+        """Whether a guest EV mode is selected. A guest EV is assumed to be connected and its SOC is unknown."""
+        return (mode or self._normalise_ev_mode()) in self.GUEST_MODES
+
+    def _sync_guest_mode(self):
+        """Pass the guest mode state to the charger so it treats a guest EV as connected."""
+        if self.charger:
+            self.charger.set_guest_mode(self._is_guest_mode())
+
+    def _apply_guest_mpc_values(self, mode, p_max_arr, mpc):
+        """
+        Set the MPC parameters for a guest EV. The home EV's SOC entity doesn't apply to a guest EV, so the guest EV
+        is modelled as starting empty and accepting up to the configured battery capacity, with no SOC targets.
+        """
+        n = int(mpc.N_5min)
+        guest_capacity_kwh = max(float(self.capacity_kwh), 0.001)
+
+        required_soc_arr = np.zeros(n, dtype=float)
+        if mode == self.EV_MODE_GUEST_FORCE_ON:
+            # Require charging at (just under) the max available rate until the assumed capacity is reached.
+            required_soc_arr = np.minimum(np.cumsum(p_max_arr) * 0.95 * mpc.dt_5min, guest_capacity_kwh)
+
+        self.p_max_param.value = p_max_arr
+        self.soc_init_param.value = 0.0
+        self.soc_upper_limit_param.value = guest_capacity_kwh
+        self.soc_min_required_param.value = required_soc_arr
+        self.soc_optimal_min_param.value = np.zeros(n, dtype=float)
+        self.draw_forecast_param.value = np.zeros(n, dtype=float)
+        logger.debug(f"EV '{self.name}' in '{mode}' mode. Modelling a guest EV with up to {guest_capacity_kwh:.1f} kWh of charge.")
     
     def update_mpc_values(self, mpc, time_index):
         self.update_data()
@@ -234,6 +272,10 @@ class EVLoad(OptionalLoad):
 
         if last_6am_idx is not None:
             p_max_arr[last_6am_idx + 1:] = 0.0
+
+        if self._is_guest_mode(mode):
+            self._apply_guest_mpc_values(mode, p_max_arr, mpc)
+            return
         
 
         # Background Degradation
@@ -298,6 +340,7 @@ class EVLoad(OptionalLoad):
             self.current_ev_soc_kWh = None
         
         if self.charger:
+            self._sync_guest_mode()
             self.charger.update_state()
             self.min_charge_power_kw = self.charger.min_charge_power_kw
             self.max_charge_power_kw = self.charger.max_charge_power_kw
@@ -386,10 +429,11 @@ class EVLoad(OptionalLoad):
         self.target_charge_rate = p_res[0]
         soc_pct = [max(round((x / self.capacity_kwh) * 100, 2),0) if self.capacity_kwh > 0 else 0 for x in soc_ev.tolist()]
 
-        if(self._normalise_ev_mode() == self.EV_MODE_FORCE_ON and self.is_plugged_in):
+        mode = self._normalise_ev_mode()
+        if(mode in (self.EV_MODE_FORCE_ON, self.EV_MODE_GUEST_FORCE_ON) and self.is_plugged_in):
             self.target_charge_rate = self.max_charge_power_kw
 
-        if(soc_pct[0] >= self.max_level_limit-5):
+        if(not self._is_guest_mode(mode) and soc_pct[0] >= self.max_level_limit-5):
             self.target_charge_rate = self.min_charge_power_kw # If the EV battery is at its maximum, keep it there. 
 
         if(self._normalise_ev_mode() == self.EV_MODE_DISABLED and self.last_charge_mode != self.EV_MODE_DISABLED):

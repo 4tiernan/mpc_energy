@@ -27,6 +27,8 @@ class GenericBinaryCharger(EVCharger):
         """
         if self.plugged_in_entity_id:
             self.car_plugged_in = self.ha.get_boolean_state(self.plugged_in_entity_id)
+        else:
+            self.car_plugged_in = True # No plugged in entity configured, assume a car is always connected
 
         if self.power_entity_id:
             self.current_charge_rate_kw = self.ha.get_numeric_state(self.power_entity_id)

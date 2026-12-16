@@ -1,3 +1,6 @@
+## 0.11.0
+* Added Guest Solar Smart and Guest Force On EV charging modes for charging visitors' EVs.
+
 ## 0.10.0
 * Changed Generic TOU retailer to native 5 minute time windows.
 * Added support for new flow pricing.

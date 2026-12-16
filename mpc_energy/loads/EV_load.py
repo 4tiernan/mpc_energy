@@ -16,6 +16,11 @@ class EVLoad(OptionalLoad):
     EV_MODE_GUEST_FORCE_ON = "Guest Force On"
     GUEST_MODES = (EV_MODE_GUEST_SOLAR_SMART, EV_MODE_GUEST_FORCE_ON)
 
+    # SOC loss profile tuning (see OptionalLoad)
+    level_delta_max_step = 20.0 # % SOC per 5 minutes. Larger steps are sensor glitches, as even DC fast charging is slower.
+    level_delta_post_charge_bins = 6 # 30 minutes for the SOC sensor to catch up after charging stops
+    level_delta_net_gains = True # Charging away from home offsets the drive that used it
+
     def __init__(
         self,
         name: str,

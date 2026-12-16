@@ -76,6 +76,12 @@ def get_mpc_loads(ha, local_tz, ha_mqtt) -> list["OptionalLoad"]:
 class OptionalLoad:
     """Base contract for optional loads that can interact with the MPC optimizer."""
 
+    # Level delta profile tuning, overridden by subclasses
+    level_delta_max_step = None # Ignore level changes larger than this per 5 minutes (sensor glitches). None to keep all.
+    level_delta_post_charge_bins = 0 # Also ignore this many 5 minute bins after charging stops, as the level sensor can lag the charger power.
+    level_delta_net_gains = False # Offset losses with gains not caused by this load's charging (e.g. an EV charged away from home), rather than ignoring
+                                  # the gains. Ignored periods (charging, glitches) count as no change, so the profile averages over every day.
+
     def __init__(
         self,
         name: str,
@@ -177,12 +183,15 @@ class OptionalLoad:
         b_power = []
         if self.power_entity_id:
             h_power = self.ha.get_history(self.power_entity_id, start_time=start, end_time=rounded_now)
-            b_power = data_helpers.bin_data(h_power, bin_period, start, rounded_now)
+            b_power = data_helpers.bin_data(h_power, bin_period, start, rounded_now, interpolation_method="step") # Power holds its value until the next update
 
         if not b_level or len(b_level) < 2:
             return None
 
         history_by_tod = defaultdict(list)
+        valid_count_by_tod = defaultdict(int) # Bins where the level is known, including ignored ones
+        bins_since_charging = None # 5 minute bins since this load was last charging
+        rejected_steps = 0
         for i in range(1, len(b_level)):
             l1, l2 = b_level[i-1].avg_state, b_level[i].avg_state
             
@@ -191,15 +200,32 @@ class OptionalLoad:
             if i < len(b_power) and b_power[i].avg_state is not None:
                 is_charging = b_power[i].avg_state > 0.05
 
-            if l1 is not None and l2 is not None and not is_charging:
+            if is_charging:
+                bins_since_charging = 0
+            elif bins_since_charging is not None:
+                bins_since_charging += 1
+            recently_charging = bins_since_charging is not None and bins_since_charging <= self.level_delta_post_charge_bins
+
+            if l1 is None or l2 is None or np.isnan(l1) or np.isnan(l2):
+                continue
+            valid_count_by_tod[b_level[i].time.time()] += 1
+
+            if not recently_charging:
                 delta = l2 - l1
+                if self.level_delta_max_step is not None and abs(delta) > self.level_delta_max_step:
+                    rejected_steps += 1
+                    continue
                 history_by_tod[b_level[i].time.time()].append(delta)
 
         if not history_by_tod: return None
 
         # Calculate raw averages and apply cyclic smoothing
         all_tods = [(datetime.datetime.min + datetime.timedelta(minutes=j*5)).time() for j in range(288)]
-        deltas = np.array([np.mean(history_by_tod[t]) if t in history_by_tod else np.nan for t in all_tods])
+        if self.level_delta_net_gains:
+            # Average over every day with level data, counting ignored periods as no change
+            deltas = np.array([sum(history_by_tod[t]) / valid_count_by_tod[t] if valid_count_by_tod[t] else np.nan for t in all_tods])
+        else:
+            deltas = np.array([np.mean(history_by_tod[t]) if t in history_by_tod else np.nan for t in all_tods])
         
         if np.isnan(deltas).all():
             deltas = np.zeros(288)
@@ -212,8 +238,18 @@ class OptionalLoad:
         kernel = np.ones(window) / window
         smoothed = np.convolve(np.tile(deltas, 3), kernel, mode='same')[288:576]
 
-        # Constrain to negative only (losses) to ignore gains from sensor noise/balancing
-        smoothed = np.minimum(smoothed, 0.0)
+        if self.level_delta_net_gains:
+            # Keep the shape of the losses but scale them so the daily total matches the net change. Clipping the gains
+            # alone would keep the losses they offset, e.g. a drive followed by charging away from home.
+            net_total = float(np.sum(smoothed))
+            losses = np.minimum(smoothed, 0.0)
+            loss_total = float(np.sum(losses))
+            smoothed = losses * (net_total / loss_total) if net_total < 0 and loss_total < 0 else np.zeros(288)
+        else:
+            # Constrain to negative only (losses) to ignore gains from sensor noise/balancing
+            smoothed = np.minimum(smoothed, 0.0)
+
+        logger.debug(f"Updated level loss profile for optional load '{self.name}' from {days_ago} days of history: {-float(np.sum(smoothed)):.2f} per day. Ignored {rejected_steps} implausible level steps.")
 
         self.avg_delta_profile = {all_tods[j]: smoothed[j] for j in range(288)}
         self.last_profile_update_timestamp = now_ts

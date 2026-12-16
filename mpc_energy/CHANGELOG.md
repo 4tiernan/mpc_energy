@@ -3,6 +3,7 @@
 * Fixed SigEnergy charger repeatedly trying to start charging when the EV won't charge.
 * Reduced EV charger rate limiting log spam.
 * Fixed Generic Binary charger never charging when no plugged in entity is configured.
+* Fixed EV SOC drain forecast overestimating losses after charging away from home or SOC sensor glitches.
 
 ## 0.10.0
 * Changed Generic TOU retailer to native 5 minute time windows.

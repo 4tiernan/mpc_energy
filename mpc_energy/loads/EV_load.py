@@ -1,11 +1,13 @@
 from typing import Any, Tuple, List
 from loads.optional_loads import OptionalLoad
 from loads.EV_chargers.EV_charger import EVCharger
+from loads.EV_override import EVChargeOverride
 import cvxpy as cp
 import numpy as np
 from datetime import datetime, timedelta
 from mpc_logger import logger
 import data_helpers
+import time
 
 class EVLoad(OptionalLoad):
     EV_MODE_DISABLED = "Charging Disabled"
@@ -62,7 +64,14 @@ class EVLoad(OptionalLoad):
         self.min_charge_power_kw = 0.0
         self.max_charge_power_kw = 0.0
         self.last_charge_mode = None
-        self.target_charge_rate = 0.0
+        self.target_charge_rate = 0.0 # Charge rate from the MPC plan
+
+        # Manual charge override
+        self.charge_override: EVChargeOverride | None = None
+        self.override_target_rate = None # Charge rate set by an active override, None when no override is active
+        self.override_mode_sent = None
+        self.excess_solar_above_min_since = None # Excess Solar override start/stop debounce timestamps
+        self.excess_solar_below_min_since = None
 
         logger.debug(f"Initialized EV Load '{name}' with capacity {capacity_kwh} kWh," 
                      f" current level limits {min_level_limit}% to {max_level_limit}%,"
@@ -115,6 +124,9 @@ class EVLoad(OptionalLoad):
         )
         self.ready_by_time_selector.set_state("NA")
 
+        # Instance-specific manual charge override and duration selectors
+        self.charge_override = EVChargeOverride(self.name, self.ha_mqtt)
+
     def settings_changed(self) -> bool:
         """Detects if EV settings have changed via MQTT selectors."""
         if not hasattr(self, "ev_charging_mode_selector"):
@@ -137,6 +149,9 @@ class EVLoad(OptionalLoad):
             
         if current_mode != self.EV_MODE_READY_BY_TIME and current_time != "NA":
             self.ready_by_time_selector.set_state("NA")
+
+        if self.charge_override is not None and self.charge_override.consume_changed():
+            changed = True # Replan when an override starts, changes or ends
             
         return changed
 
@@ -164,6 +179,11 @@ class EVLoad(OptionalLoad):
         self.soc_optimal_min_param.value = np.zeros(n)
         self.draw_forecast_param = cp.Parameter(n, name=f"{self.name}_draw_forecast")
         self.draw_forecast_param.value = np.zeros(n)
+        # Minimum charge power, used to model a manual override. The shortfall slack keeps the problem feasible when the
+        # EV can't take the power (e.g. it's full).
+        self.p_min_param = cp.Parameter(n, nonneg=True, name=f"{self.name}_p_min_param")
+        self.p_min_param.value = np.zeros(n)
+        self.p_min_shortfall = cp.Variable(n, nonneg=True, name=f"{self.name}_p_min_shortfall")
 
         constraints = [
             self.ev_soc[0] == self.soc_init_param,
@@ -173,13 +193,15 @@ class EVLoad(OptionalLoad):
             self.ev_soc[1:] >= self.soc_min_required_param - self.unachievable_kwh,
             self.ev_soc[1:] >= self.soc_optimal_min_param - self.unachievable_kwh,
             self.p_ev >= 0,
-            self.p_ev <= self.p_max_param
+            self.p_ev <= self.p_max_param,
+            self.p_ev >= self.p_min_param - self.p_min_shortfall,
         ]
 
         objective_term = (
             - cp.sum(cp.multiply(self.ev_charge_48hr_reward, self.p_ev)) * mpc.dt_5min
             - cp.sum(cp.multiply(self.charge_maintain_reward, self.ev_soc[0:-1])) * mpc.dt_5min
             + cp.sum(self.unachievable_kwh) * 10000.0  # Penalty for missing user targets
+            + cp.sum(self.p_min_shortfall) * mpc.dt_5min * 100.0 # Penalty for not following a manual override
         )
 
         return constraints, objective_term, self.p_ev
@@ -188,6 +210,7 @@ class EVLoad(OptionalLoad):
         """Sets internal CVXPY parameters to neutral values to effectively remove the load from optimization."""
         n = int(mpc.N_5min)
         self.p_max_param.value = np.zeros(n, dtype=float)
+        self.p_min_param.value = np.zeros(n, dtype=float)
         soc_init = float(getattr(self, 'current_ev_soc_kWh', 0.0) or 0.0)
         self.soc_init_param.value = soc_init
         self.soc_upper_limit_param.value = max(soc_init, 0.001)
@@ -249,7 +272,65 @@ class EVLoad(OptionalLoad):
     
     def update_mpc_values(self, mpc, time_index):
         self.update_data()
+        self.p_min_param.value = np.zeros(int(mpc.N_5min), dtype=float)
+        self._update_mode_mpc_values(mpc, time_index)
+        self._apply_override_mpc_values(mpc, time_index)
 
+    def _charge_power_limits(self, mpc, time_index) -> np.ndarray:
+        """Max charge power for each timestep, limited by the grid import limit and cut off after the last 6am in the plan."""
+        p_max_arr = np.zeros(int(mpc.N_5min), dtype=float)
+        for i, load in enumerate(mpc.load_5min):
+            max_avail = mpc.grid_import_limit - load
+            p_max_arr[i] = max(0.0, min(self.max_charge_power_kw, max_avail))
+
+        # Constrain EV charging power to 0 after the last 6am timestep present in the plot
+        last_6am_idx = None
+        for i in range(len(time_index) - 1, -1, -1):
+            if time_index[i].hour == 6 and time_index[i].minute == 0:
+                last_6am_idx = i
+                break
+
+        if last_6am_idx is not None:
+            p_max_arr[last_6am_idx + 1:] = 0.0
+        return p_max_arr
+
+    def _apply_override_mpc_values(self, mpc, time_index):
+        """Model an active manual override in the plan for the remainder of its duration."""
+        override = self.charge_override
+        if override is None or not override.active:
+            return
+
+        n = int(mpc.N_5min)
+        if override.expiry_timestamp > 0:
+            window = np.array([t.timestamp() < override.expiry_timestamp for t in time_index[:n]], dtype=bool)
+        else:
+            window = np.ones(n, dtype=bool) # Until unplugged
+        available = self._charge_power_limits(mpc, time_index) if self.is_plugged_in else np.zeros(n, dtype=float)
+
+        p_max_arr = np.array(self.p_max_param.value, dtype=float)
+        p_min_arr = np.zeros(n, dtype=float)
+        if override.mode == EVChargeOverride.OFF:
+            p_max_arr[window] = 0.0
+        elif override.mode == EVChargeOverride.FULL_POWER:
+            p_max_arr[window] = available[window]
+            p_min_arr[window] = available[window]
+        elif override.mode == EVChargeOverride.MIN_POWER:
+            p_max_arr[window] = np.minimum(available[window], self.min_charge_power_kw)
+            p_min_arr[window] = p_max_arr[window]
+        elif override.mode == EVChargeOverride.EXCESS_SOLAR:
+            # Exported solar depends on the plan itself, so approximate it by charging from the forecast solar surplus
+            # whenever that's enough to run the charger.
+            surplus = np.maximum(np.array(mpc.solar_5min[:n], dtype=float) - np.array(mpc.load_5min[:n], dtype=float), 0.0)
+            excess = np.minimum(available, surplus)
+            excess[excess < self.min_charge_power_kw] = 0.0
+            p_max_arr[window] = excess[window]
+            p_min_arr[window] = excess[window]
+
+        self.p_max_param.value = p_max_arr
+        self.p_min_param.value = p_min_arr
+        logger.debug(f"EV '{self.name}' charge override '{override.mode}' modelled for {int(window.sum())} timesteps.")
+
+    def _update_mode_mpc_values(self, mpc, time_index):
         # Mode detection via HA MQTT
         mode = self._normalise_ev_mode()
 
@@ -264,22 +345,7 @@ class EVLoad(OptionalLoad):
             return
 
         # Build power limits
-        p_max_arr = np.zeros(int(mpc.N_5min), dtype=float) # Start with no charging allowed, then enable based on mode and grid import limits
-        grid_import_limit = mpc.grid_import_limit
-        
-        for i, load in enumerate(mpc.load_5min):
-            max_avail = grid_import_limit - load
-            p_max_arr[i] = max(0.0, min(self.max_charge_power_kw, max_avail))
-
-        # Constrain EV charging power to 0 after the last 6am timestep present in the plot
-        last_6am_idx = None
-        for i in range(len(time_index) - 1, -1, -1):
-            if time_index[i].hour == 6 and time_index[i].minute == 0:
-                last_6am_idx = i
-                break
-
-        if last_6am_idx is not None:
-            p_max_arr[last_6am_idx + 1:] = 0.0
+        p_max_arr = self._charge_power_limits(mpc, time_index)
 
         if self._is_guest_mode(mode):
             self._apply_guest_mpc_values(mode, p_max_arr, mpc)
@@ -444,10 +510,11 @@ class EVLoad(OptionalLoad):
         if(not self._is_guest_mode(mode) and soc_pct[0] >= self.max_level_limit-5):
             self.target_charge_rate = self.min_charge_power_kw # If the EV battery is at its maximum, keep it there. 
 
-        if(self._normalise_ev_mode() == self.EV_MODE_DISABLED and self.last_charge_mode != self.EV_MODE_DISABLED):
-            self.charger.set_target_charge_rate(0.0, None) # Set charge rate to 0 immediately when switching to disabled mode to ensure the charger stops charging as soon as possible.
+        if self.override_target_rate is None: # An active override controls the charger directly (see run_override)
+            if(self._normalise_ev_mode() == self.EV_MODE_DISABLED and self.last_charge_mode != self.EV_MODE_DISABLED):
+                self.charger.set_target_charge_rate(0.0, None) # Set charge rate to 0 immediately when switching to disabled mode to ensure the charger stops charging as soon as possible.
 
-        self.charger.set_target_charge_rate(self.target_charge_rate, self._normalise_ev_mode()) # Update the charger with the new target charge rate for real-time control
+            self.charger.set_target_charge_rate(self.target_charge_rate, self._normalise_ev_mode()) # Update the charger with the new target charge rate for real-time control
 
         # Update the last charge mode
         self.last_charge_mode = self._normalise_ev_mode()
@@ -457,11 +524,98 @@ class EVLoad(OptionalLoad):
             "raw_power": p_ev.tolist(),
             "soc_percent": soc_pct
         }
+        display_name = self.name
         if self._is_guest_mode(mode):
             # The guest EV's SOC is unknown, so the SOC trace shows the planned charge added as a percentage of the configured capacity.
-            results["display_name"] = f"Guest EV ({self.name} charger)"
+            display_name = f"Guest EV ({self.name} charger)"
             results["soc_label"] = "Charge Added (%)"
+        if self.charge_override is not None and self.charge_override.active:
+            display_name += f" [Override: {self.charge_override.mode}]"
+        if display_name != self.name:
+            results["display_name"] = display_name
         return results
+
+    # --- Manual charge override ---
+    EXCESS_SOLAR_MARGIN_KW = 0.1 # Keep a small export so the EV doesn't draw from the grid or battery
+    EXCESS_SOLAR_START_DELAY = 60.0 # Seconds of enough excess solar before starting
+    EXCESS_SOLAR_STOP_DELAY = 120.0 # Seconds of too little excess solar before stopping, to ride through passing clouds
+
+    def run_override(self, plant) -> None:
+        """Apply the manual charge override, if one is active. Called every main loop, before the charger updates."""
+        if self.charge_override is None or self.charger is None:
+            return
+
+        mode = self.charge_override.update(self.charger.car_plugged_in)
+        if mode is None:
+            if self.override_target_rate is not None:
+                # Override ended. Stop charging and hand control back to the MPC, which replans without the override.
+                # The last plan was made with the override, so its charge rate doesn't apply.
+                self.override_target_rate = None
+                self.override_mode_sent = None
+                self.excess_solar_above_min_since = None
+                self.excess_solar_below_min_since = None
+                self.target_charge_rate = 0.0
+                ev_mode = self._normalise_ev_mode()
+                self.charger.set_target_charge_rate(0.0, None if ev_mode == self.EV_MODE_DISABLED else ev_mode) # None so a disabled charger is still stopped
+            return
+
+        if mode == EVChargeOverride.FULL_POWER:
+            target = self.max_charge_power_kw
+        elif mode == EVChargeOverride.MIN_POWER:
+            target = self.min_charge_power_kw
+        elif mode == EVChargeOverride.EXCESS_SOLAR:
+            target = self._excess_solar_target(plant)
+        else:
+            target = 0.0
+        target = round(float(target), 2)
+
+        if target != self.override_target_rate or mode != self.override_mode_sent:
+            self.charger.set_target_charge_rate(target, f"Override: {mode}")
+        self.override_target_rate = target
+        self.override_mode_sent = mode
+
+    def _excess_solar_target(self, plant) -> float:
+        """Charge rate that uses only solar that would otherwise be exported."""
+        now = time.time()
+        current_target = self.override_target_rate or 0.0
+        try:
+            grid_kw = float(plant.grid_power) # + import, - export
+        except Exception as e:
+            logger.warning(f"EV '{self.name}' Excess Solar override can't read grid power ({e}). Stopping charging.")
+            return 0.0
+
+        ev_kw = current_target
+        if self.power_entity_id:
+            try:
+                ev_kw = max(float(self.ha.get_numeric_state(self.power_entity_id)), 0.0)
+            except Exception:
+                pass # Fall back to the last target
+
+        # Solar being exported, plus what the EV is already using
+        available = ev_kw - grid_kw - self.EXCESS_SOLAR_MARGIN_KW
+        min_kw = self.min_charge_power_kw
+
+        if available >= min_kw and available > 0:
+            self.excess_solar_below_min_since = None
+            if current_target > 0:
+                return min(available, self.max_charge_power_kw)
+            if self.excess_solar_above_min_since is None:
+                self.excess_solar_above_min_since = now
+            if now - self.excess_solar_above_min_since >= self.EXCESS_SOLAR_START_DELAY:
+                logger.info(f"EV '{self.name}' Excess Solar override starting charging with {available:.2f} kW of excess solar.")
+                return min(available, self.max_charge_power_kw)
+            return 0.0
+
+        self.excess_solar_above_min_since = None
+        if current_target > 0:
+            if self.excess_solar_below_min_since is None:
+                self.excess_solar_below_min_since = now
+            if now - self.excess_solar_below_min_since >= self.EXCESS_SOLAR_STOP_DELAY:
+                logger.info(f"EV '{self.name}' Excess Solar override stopping charging, only {max(available, 0):.2f} kW of excess solar (min {min_kw:.2f} kW).")
+                self.excess_solar_below_min_since = None
+                return 0.0
+            return min_kw # Ride through a short dip at min power
+        return 0.0
     
     def to_dict(self) -> dict[str, Any]:
         return {

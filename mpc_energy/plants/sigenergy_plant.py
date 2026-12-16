@@ -109,6 +109,8 @@ class SigEnergyPlant(BasePlant):
         self.solar_kw_remaining_today = self.get_safe_numeric_state(config_manager.solcast_solar_kwh_remaining_today_entity_id)
         self.inverter_power = self.get_safe_power_state(self.inverter_power_entity_id)
         self.grid_power = self.get_safe_power_state(self.grid_power_entity_id)
+        if(self.grid_power_sign_convention == "- Import, + Export"): # Use + Import, - Export internally, as for the power history
+            self.grid_power = -self.grid_power
         self.load_power = self.get_safe_power_state(self.load_power_entity_id)
         self.avg_daily_load = sum(bin.avg_state*(self.time_step_minutes/60) for bin in self.get_load_avg(days_ago=self.load_avg_days))
         

@@ -529,6 +529,7 @@ def main_loop_code() -> None:
         for opt_load in opt_loads:
             if(opt_load.load_type == "ev" and opt_load.charger is not None):
                 try:
+                    opt_load.run_override(plant) # Apply any manual charge override before the charger acts on its target
                     opt_load.charger.update() # Update the charger state and keep track of wheather a car is currently plugged in or not to feed into the optional load logic and MPC planning
                 except Exception as e:
                     # Rate limit error logging for charger updates to once every 10 minutes to avoid log spam

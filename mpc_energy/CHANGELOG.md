@@ -4,6 +4,8 @@
 * Reduced EV charger rate limiting log spam.
 * Fixed Generic Binary charger never charging when no plugged in entity is configured.
 * Fixed EV SOC drain forecast overestimating losses after charging away from home or SOC sensor glitches.
+* Added EV Charge Override to set an EV charger to Full Power, Min Power, Excess Solar or Off for a selected time.
+* Fixed SigEnergy live grid power ignoring the "- Import, + Export" sign convention.
 
 ## 0.10.0
 * Changed Generic TOU retailer to native 5 minute time windows.

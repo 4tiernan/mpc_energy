@@ -89,14 +89,14 @@ class TeslaAPICharger(EVCharger):
             current_input_entity_state = self.ha.get_numeric_state(self.charge_current_entity_id)
 
             if((switch_entity_state != desired_switch_state or current_input_entity_state != desired_current_input_state) and (time.time() - self.last_control_entity_update_time) < self.min_time_between_control_updates):
-                logger.debug(f"Warning: Rate limiting control updates for {self.name}. Desired switch state: {desired_switch_state}, current switch state: {switch_entity_state}, desired current input: {desired_current_input_state:.2f}A, current input state: {current_input_entity_state:.2f}A. Will attempt to update again in {(self.min_time_between_control_updates - (time.time() - self.last_control_entity_update_time)):.2f} seconds.")
+                self.log_rate_limited(f"Rate limiting control updates for {self.name}. Desired switch state: {desired_switch_state}, current switch state: {switch_entity_state}, desired current input: {desired_current_input_state:.2f}A, current input state: {current_input_entity_state:.2f}A. Will attempt to update again in {(self.min_time_between_control_updates - (time.time() - self.last_control_entity_update_time)):.2f} seconds.")
                 return
 
             if(switch_entity_state != desired_switch_state):
                 try:
                     self.ha.set_switch_state(self.charge_enable_entity_id, desired_switch_state)
                     logger.debug(f"Set switch state for {self.name} to {desired_switch_state}. (Plugged in: {self.car_plugged_in}, Target: {self.target_charge_rate:.2f} kW)")
-                    self.last_control_entity_update_time = time.time()
+                    self.control_command_sent()
                 except Exception as e:
                     logger.warning(f"Failed to set switch state for Tesla Charger '{self.name}': {e}. This is common if the car is already full or asleep.")
             
@@ -104,7 +104,7 @@ class TeslaAPICharger(EVCharger):
                 try:
                     self.ha.set_number(self.charge_current_entity_id, desired_current_input_state)
                     logger.debug(f"Set charge current for {self.name} to {desired_current_input_state:.2f} A. (Plugged in: {self.car_plugged_in}, Target: {self.target_charge_rate:.2f} kW)")
-                    self.last_control_entity_update_time = time.time()
+                    self.control_command_sent()
                 except Exception as e:
                     logger.warning(f"Failed to set charge current for Tesla Charger '{self.name}': {e}. This is common if the car is already full or asleep.")
         

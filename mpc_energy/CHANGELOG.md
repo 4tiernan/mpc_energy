@@ -1,5 +1,8 @@
 ## 0.11.0
 * Added Guest Solar Smart and Guest Force On EV charging modes for charging visitors' EVs.
+* Fixed SigEnergy charger repeatedly trying to start charging when the EV won't charge.
+* Reduced EV charger rate limiting log spam.
+* Fixed Generic Binary charger never charging when no plugged in entity is configured.
 
 ## 0.10.0
 * Changed Generic TOU retailer to native 5 minute time windows.

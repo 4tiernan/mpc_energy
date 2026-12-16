@@ -383,7 +383,7 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
                 fig.add_trace(go.Scatter(
                     x=time_index,
                     y=round_list(load_data["power"]),
-                    name=f"{load_name} Power (kW)",
+                    name=f"{load_data.get('display_name', load_name)} Power (kW)",
                     line=dict(width=2, shape="hv") # Color will be assigned by Plotly default
                 ), row=1, col=1, secondary_y=False)
     fig.add_trace(go.Scatter(
@@ -474,7 +474,7 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
                 fig.add_trace(go.Scatter(
                     x=time_index,
                     y=round_list(load_data["soc_percent"][:-1]),
-                    name=f"{load_name} SOC (%)",
+                    name=f"{load_data.get('display_name', load_name)} {load_data.get('soc_label', 'SOC (%)')}",
                     line=dict(shape="hv") # Color will be assigned by Plotly default
                 ), row=2, col=1, secondary_y=True)
 

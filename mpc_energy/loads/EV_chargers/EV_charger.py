@@ -2,15 +2,19 @@ from abc import ABC, abstractmethod
 from ha_api import HomeAssistantAPI
 from mpc_logger import logger
 from typing import Any
+import time
 
 
 charger_models = ["Tesla API", "SigEnergy AC Charger", "Generic Binary"]
 
 class EVCharger(ABC):
     """
-    Base class for EV Chargers. 
+    Base class for EV Chargers.
     Specific charger models should inherit from this class.
     """
+    # True when the plugged in state comes from the charger itself, so it already detects any EV (including a guest EV).
+    plugged_in_entity_is_charger = False
+
     def __init__(self, name: str, ha: HomeAssistantAPI, min_charge_power_kw: float, max_charge_power_kw: float, debias_load: bool):
         self.name = name
         self.ha: HomeAssistantAPI = ha
@@ -20,8 +24,9 @@ class EVCharger(ABC):
         self.charging_mode = "Charging Disabled"
         self.debias_load = debias_load # Whether to debias the home load history to the EV charger load history, IE is the charger power counted in the home load power. 
         self.last_update_error_time = 0.0
-        self.guest_mode = False # When True, a guest EV is assumed to be connected regardless of the plugged in entity
+        self.guest_mode = False # When True, a guest EV is assumed to be connected unless the charger itself reports the plugged in state
         self.car_plugged_in = False
+        self.rate_limit_logged = False # Only log the first rate limited control update until a control command is sent
 
         logger.debug(f"Initialized EV Charger '{self.name}' with min_charge_power_kw={self.min_charge_power_kw} kW, max_charge_power_kw={self.max_charge_power_kw} kW, debias_load={self.debias_load}")
 
@@ -29,10 +34,13 @@ class EVCharger(ABC):
     def car_plugged_in(self) -> bool:
         """
         Whether a car is connected. In guest mode a guest EV is assumed to be connected, since the
-        configured plugged in entity may belong to the home EV rather than the charger.
+        configured plugged in entity may belong to the home EV rather than the charger. Chargers that report
+        the plugged in state themselves are trusted as they detect any EV.
         Subclasses set this from their plugged in entity, which stores the raw reading in home_car_plugged_in.
         """
-        return True if self.guest_mode else self.home_car_plugged_in
+        if self.guest_mode and not self.plugged_in_entity_is_charger:
+            return True
+        return self.home_car_plugged_in
 
     @car_plugged_in.setter
     def car_plugged_in(self, value: bool):
@@ -46,6 +54,17 @@ class EVCharger(ABC):
             if enabled and getattr(self, "charger_model", "") == "Tesla API":
                 logger.warning(f"EV Charger '{self.name}' uses the Tesla API charger model, which controls the home Tesla rather than the charger. A guest EV can't be controlled with this charger model.")
         self.guest_mode = enabled
+
+    def log_rate_limited(self, message: str):
+        """Log a rate limited control update once, rather than on every loop until the next command is sent."""
+        if not self.rate_limit_logged:
+            logger.debug(message)
+            self.rate_limit_logged = True
+
+    def control_command_sent(self):
+        """Record that a control command was sent, for rate limiting."""
+        self.last_control_entity_update_time = time.time()
+        self.rate_limit_logged = False
 
     def set_target_charge_rate(self, kw: float, charging_mode: str):
         """

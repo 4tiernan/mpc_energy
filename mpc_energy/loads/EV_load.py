@@ -227,7 +227,10 @@ class EVLoad(OptionalLoad):
         guest_capacity_kwh = max(float(self.capacity_kwh), 0.001)
 
         required_soc_arr = np.zeros(n, dtype=float)
-        if mode == self.EV_MODE_GUEST_FORCE_ON:
+        if not self.is_plugged_in:
+            p_max_arr = np.zeros(n, dtype=float)
+            logger.debug(f"Guest EV is not currently plugged in to '{self.name}'. Ignoring EV load in MPC optimization.")
+        elif mode == self.EV_MODE_GUEST_FORCE_ON:
             # Require charging at (just under) the max available rate until the assumed capacity is reached.
             required_soc_arr = np.minimum(np.cumsum(p_max_arr) * 0.95 * mpc.dt_5min, guest_capacity_kwh)
 
@@ -444,11 +447,16 @@ class EVLoad(OptionalLoad):
         # Update the last charge mode
         self.last_charge_mode = self._normalise_ev_mode()
 
-        return {
+        results = {
             "power": p_res,
             "raw_power": p_ev.tolist(),
             "soc_percent": soc_pct
         }
+        if self._is_guest_mode(mode):
+            # The guest EV's SOC is unknown, so the SOC trace shows the planned charge added as a percentage of the configured capacity.
+            results["display_name"] = f"Guest EV ({self.name} charger)"
+            results["soc_label"] = "Charge Added (%)"
+        return results
     
     def to_dict(self) -> dict[str, Any]:
         return {

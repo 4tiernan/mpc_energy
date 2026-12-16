@@ -55,6 +55,21 @@ class EVCharger(ABC):
                 logger.warning(f"EV Charger '{self.name}' uses the Tesla API charger model, which controls the home Tesla rather than the charger. A guest EV can't be controlled with this charger model.")
         self.guest_mode = enabled
 
+    # States of a boolean plugged in entity that mean an EV is connected (as for HomeAssistantAPI.get_boolean_state)
+    PLUGGED_IN_TRUE_STATES = {"on", "true", "home", "connected", "plugged", "plugged_in", "yes"}
+    NO_DATA_STATES = {"", "unknown", "unavailable", "none"}
+
+    def plugged_in_history_entity_id(self) -> str:
+        """Entity whose history records when an EV was plugged in, used for plugged in forecasting. Empty if there isn't one."""
+        return getattr(self, "plugged_in_entity_id", "") or ""
+
+    def state_means_plugged_in(self, state: Any) -> bool | None:
+        """Whether a historical state of the plugged in entity means an EV was connected. None if the state is unknown."""
+        state = str(state).strip().lower() if state is not None else ""
+        if state in self.NO_DATA_STATES:
+            return None
+        return state in self.PLUGGED_IN_TRUE_STATES
+
     def log_rate_limited(self, message: str):
         """Log a rate limited control update once, rather than on every loop until the next command is sent."""
         if not self.rate_limit_logged:

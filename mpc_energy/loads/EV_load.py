@@ -2,6 +2,7 @@ from typing import Any, Tuple, List
 from loads.optional_loads import OptionalLoad
 from loads.EV_chargers.EV_charger import EVCharger
 from loads.EV_override import EVChargeOverride
+from loads.EV_plug_forecast import PlugInForecast
 import cvxpy as cp
 import numpy as np
 from datetime import datetime, timedelta
@@ -22,6 +23,8 @@ class EVLoad(OptionalLoad):
     level_delta_max_step = 20.0 # % SOC per 5 minutes. Larger steps are sensor glitches, as even DC fast charging is slower.
     level_delta_post_charge_bins = 6 # 30 minutes for the SOC sensor to catch up after charging stops
     level_delta_net_gains = True # Charging away from home offsets the drive that used it
+    level_delta_by_weekday = True # Driving usually repeats weekly (e.g. commuting on weekdays)
+    LEVEL_DELTA_MIN_HISTORY_DAYS = 28 # At least 4 samples of each day of the week, where Home Assistant keeps the history
 
     def __init__(
         self,
@@ -41,7 +44,9 @@ class EVLoad(OptionalLoad):
         max_charge_current: float,
         charge_current_entity_id: str,
         charge_enable_entity_id: str,
-        debias_load: bool
+        debias_load: bool,
+        plug_forecast_enabled: bool = False,
+        plug_forecast_weeks: int = PlugInForecast.DEFAULT_WEEKS,
     ):
         # Optional load required params
         super().__init__(name, load_type, reward_cents_per_kwh, debias_load)
@@ -59,6 +64,10 @@ class EVLoad(OptionalLoad):
         self.max_charge_current = max_charge_current
         self.charge_current_entity_id = charge_current_entity_id
         self.charge_enable_entity_id = charge_enable_entity_id
+        self.plug_forecast_enabled = plug_forecast_enabled
+        self.plug_forecast_weeks = plug_forecast_weeks if plug_forecast_weeks in PlugInForecast.WEEK_OPTIONS else PlugInForecast.DEFAULT_WEEKS
+        self.plug_forecast: PlugInForecast | None = None # Created when first needed, once the charger and HA are set
+        self.plugged_in_availability = None # Forecast plugged in mask for the last plan, for plotting
         
         self.charger = None
         self.min_charge_power_kw = 0.0
@@ -77,6 +86,11 @@ class EVLoad(OptionalLoad):
                      f" current level limits {min_level_limit}% to {max_level_limit}%,"
                      f" Power entity: '{power_entity_id}', Level entity: '{level_entity_id}'."
                      )
+
+    def level_delta_history_days(self) -> int:
+        """Use at least 4 weeks of SOC history for the weekly drain profile, or the plugged in forecast's weeks if longer."""
+        forecast_days = self.plug_forecast_weeks * 7 if self.plug_forecast_enabled else 0
+        return max(self.LEVEL_DELTA_MIN_HISTORY_DAYS, forecast_days)
 
     def set_charger(self, charger: EVCharger):
         """Sets the specific EVCharger object and updates power limits."""
@@ -272,6 +286,7 @@ class EVLoad(OptionalLoad):
     
     def update_mpc_values(self, mpc, time_index):
         self.update_data()
+        self.plugged_in_availability = None
         self.p_min_param.value = np.zeros(int(mpc.N_5min), dtype=float)
         self._update_mode_mpc_values(mpc, time_index)
         self._apply_override_mpc_values(mpc, time_index)
@@ -305,7 +320,12 @@ class EVLoad(OptionalLoad):
             window = np.array([t.timestamp() < override.expiry_timestamp for t in time_index[:n]], dtype=bool)
         else:
             window = np.ones(n, dtype=bool) # Until unplugged
-        available = self._charge_power_limits(mpc, time_index) if self.is_plugged_in else np.zeros(n, dtype=float)
+        if self.plugged_in_availability is not None:
+            available = self._charge_power_limits(mpc, time_index) * self.plugged_in_availability # Only while the EV is expected to be plugged in
+        elif self.is_plugged_in:
+            available = self._charge_power_limits(mpc, time_index)
+        else:
+            available = np.zeros(n, dtype=float)
 
         p_max_arr = np.array(self.p_max_param.value, dtype=float)
         p_min_arr = np.zeros(n, dtype=float)
@@ -329,6 +349,31 @@ class EVLoad(OptionalLoad):
         self.p_max_param.value = p_max_arr
         self.p_min_param.value = p_min_arr
         logger.debug(f"EV '{self.name}' charge override '{override.mode}' modelled for {int(window.sum())} timesteps.")
+
+    PLUG_FORECAST_THRESHOLD = 0.5 # Treat the EV as plugged in when it was plugged in at least this often in past weeks
+    PLUG_FORECAST_HOLD_STEPS = 12 # Trust an unexpected plugged in state for this many 5 minute steps (1 hour)
+
+    def _plugged_in_availability(self, time_index, n) -> np.ndarray | None:
+        """
+        Forecast whether the EV will be plugged in at each timestep, or None if plugged in forecasting is off or has no data.
+        The forecast follows the usual weekly pattern, but the current plugged in state always applies now. If the EV is somewhere
+        the pattern doesn't expect (home when usually away, or away when usually home) that state is assumed to last an hour.
+        """
+        if not self.plug_forecast_enabled or self.charger is None:
+            return None
+        if self.plug_forecast is None:
+            self.plug_forecast = PlugInForecast(self.name, self.ha, self.charger, self.plug_forecast_weeks, self.local_tz)
+
+        fraction = self.plug_forecast.fraction_plugged_in(time_index[:n])
+        if fraction is None:
+            return None
+
+        availability = fraction >= self.PLUG_FORECAST_THRESHOLD
+        plugged_now = bool(self.is_plugged_in)
+        if availability[0] != plugged_now:
+            availability[:min(self.PLUG_FORECAST_HOLD_STEPS, n)] = plugged_now
+        availability[0] = plugged_now
+        return availability.astype(float)
 
     def _update_mode_mpc_values(self, mpc, time_index):
         # Mode detection via HA MQTT
@@ -370,7 +415,15 @@ class EVLoad(OptionalLoad):
         ev_soc_min_required_arr = np.ones(int(mpc.N_5min), dtype=float) * self.min_target_kwh
         ev_soc_optimal_min_arr = np.zeros(int(mpc.N_5min), dtype=float)
 
-        if not self.is_plugged_in:
+        # Plugged in forecasting: only charge when the EV is expected to be plugged in, and keep the minimum SOC
+        # through the times it's expected to be away.
+        availability = self._plugged_in_availability(time_index, int(mpc.N_5min))
+        self.plugged_in_availability = availability
+        if availability is not None:
+            p_max_arr = p_max_arr * availability
+            logger.debug(f"EV '{self.name}' plugged in forecast: expected plugged in for {availability.mean() * 100:.0f}% of the plan.")
+
+        if not self.is_plugged_in and availability is None:
             # If the EV is not connected, zero out all power limits and SOC targets to remove EV impact from the optimization.
             p_max_arr[:] = 0.0
             #draw_forecast[:] = 0.0
@@ -387,10 +440,10 @@ class EVLoad(OptionalLoad):
                 pass # No minimum SOC constraint, let the optimiser decide when to charge based on the solar forecast and prices.
             elif(mode == self.EV_MODE_READY_BY_TIME):
                 ev_soc_min_required_arr = self.build_ev_ready_by_time_min_soc_mask(time_index, mpc)
-            elif(mode == self.EV_MODE_FORCE_ON):
+            elif(mode == self.EV_MODE_FORCE_ON and self.is_plugged_in):
                 ev_soc_min_required_arr = self.build_ev_min_soc_constraint(target_soc=self.max_target_kwh, p_max_arr=p_max_arr, mpc=mpc)
                 logger.debug("EV Force On Mode Active. required SOC array: " + str(ev_soc_min_required_arr))
-            else:
+            elif(mode != self.EV_MODE_FORCE_ON):
                 logger.warning(f"Unknown EV charging mode '{mode}', defaulting to 'Solar Smart' (no minimum SOC constraint).")
 
         # Apply Optimal Daily Min (Target by EOD)
@@ -524,6 +577,9 @@ class EVLoad(OptionalLoad):
             "raw_power": p_ev.tolist(),
             "soc_percent": soc_pct
         }
+        if self.plugged_in_availability is not None:
+            results["plugged_in_forecast"] = [round(float(a) * 100, 1) for a in self.plugged_in_availability]
+
         display_name = self.name
         if self._is_guest_mode(mode):
             # The guest EV's SOC is unknown, so the SOC trace shows the planned charge added as a percentage of the configured capacity.
@@ -639,7 +695,9 @@ class EVLoad(OptionalLoad):
             "three_phase_available": getattr(self.charger, 'three_phase_available', None) if self.charger else None,
             "debias_load": self.debias_load,
             "charge_start_entity_id": getattr(self.charger, 'charge_start_entity_id', "") if self.charger else "",
-            "charge_stop_entity_id": getattr(self.charger, 'charge_stop_entity_id', "") if self.charger else ""
+            "charge_stop_entity_id": getattr(self.charger, 'charge_stop_entity_id', "") if self.charger else "",
+            "plug_forecast_enabled": self.plug_forecast_enabled,
+            "plug_forecast_weeks": self.plug_forecast_weeks,
         }
 
     @classmethod
@@ -670,6 +728,8 @@ class EVLoad(OptionalLoad):
             charge_enable_entity_id=str(item.get("charge_enable_entity_id", "")).strip(),
             #three_phase_available_entity_id=str(item.get("three_phase_available_entity_id", "")).strip(),
             #three_phase_available=bool(item.get("three_phase_available", False)),
-            debias_load=bool(item.get("debias_load", True))
+            debias_load=bool(item.get("debias_load", True)),
+            plug_forecast_enabled=bool(item.get("plug_forecast_enabled", False)),
+            plug_forecast_weeks=int(item.get("plug_forecast_weeks", PlugInForecast.DEFAULT_WEEKS) or PlugInForecast.DEFAULT_WEEKS),
         )
     

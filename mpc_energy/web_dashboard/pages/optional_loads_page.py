@@ -104,6 +104,34 @@ for idx, row in enumerate(rows):
             row["max_level_limit"] = c6.text_input("Max Battery SOC (%)", value=str(row.get("max_level_limit", "100.0")), key=f"ev_maxlim_{idx}")
             row["reward_cents_per_kwh"] = st.text_input("Charge Reward (c/kWh)", value=str(row.get("reward_cents_per_kwh", "0.0")), key=f"ev_rew_{idx}")
 
+            c_pf1, c_pf2 = st.columns(2)
+            c_pf1.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+            row["plug_forecast_enabled"] = c_pf1.checkbox(
+                "Plugged In Forecasting",
+                value=bool(row.get("plug_forecast_enabled", False)),
+                key=f"ev_plug_fc_{idx}",
+                help=(
+                    "Predicts when the EV will be plugged in from its plugged in history, averaged for each day of the week. "
+                    "The plan then only charges when the EV is expected to be plugged in, and charges enough beforehand to keep it "
+                    "above the Min Battery SOC while it's away, while still charging at the best times. "
+                    "When off, the plan assumes the EV stays plugged in (or unplugged) as it is now. "
+                    "Uses the plugged in entity's Home Assistant history, which is kept for 10 days by default "
+                    "(increase the recorder's purge_keep_days to use more weeks). Needs at least 7 days of history."
+                ),
+            )
+            week_options = [2, 4, 6, 8]
+            current_weeks = int(row.get("plug_forecast_weeks", 4) or 4)
+            row["plug_forecast_weeks"] = c_pf2.selectbox(
+                "Forecast History (weeks)",
+                options=week_options,
+                index=week_options.index(current_weeks) if current_weeks in week_options else 1,
+                key=f"ev_plug_fc_weeks_{idx}",
+                disabled=not row["plug_forecast_enabled"],
+                help="How many weeks of plugged in history to average when predicting when the EV will be plugged in.",
+            )
+            if row["plug_forecast_enabled"] and row.get("charger_model") == "Generic Binary" and not row.get("plugged_in_entity_id"):
+                st.warning("Plugged In Forecasting needs an EV Plugged In Entity ID (set below).")
+
             if row["charger_model"] == "Tesla API":
                 st.write("---")
                 st.caption("Tesla API Specific Configuration")

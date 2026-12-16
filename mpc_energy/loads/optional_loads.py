@@ -81,6 +81,8 @@ class OptionalLoad:
     level_delta_post_charge_bins = 0 # Also ignore this many 5 minute bins after charging stops, as the level sensor can lag the charger power.
     level_delta_net_gains = False # Offset losses with gains not caused by this load's charging (e.g. an EV charged away from home), rather than ignoring
                                   # the gains. Ignored periods (charging, glitches) count as no change, so the profile averages over every day.
+    level_delta_by_weekday = False # Also build a profile for each day of the week, for loads used on a weekly pattern (e.g. an EV)
+    LEVEL_DELTA_WEEKDAY_PRIOR_DAYS = 1.0 # Days of the all-days average blended into each day of the week, so one unusual week doesn't dominate
 
     def __init__(
         self,
@@ -102,6 +104,7 @@ class OptionalLoad:
         
         # Profile Cache
         self.avg_delta_profile = None
+        self.weekday_delta_profile = None # [weekday, 5 minute slot] level change, when level_delta_by_weekday is set
         self.last_profile_update_timestamp = 0
         self.last_profile_days_ago = 0
 
@@ -177,6 +180,9 @@ class OptionalLoad:
 
         # Get history for both level (SOC/Temp) and Power
         h_level = self.ha.get_history(self.level_entity_id, start_time=start, end_time=rounded_now)
+        # Binning back-fills before the first reading, e.g. when Home Assistant keeps less history than requested. Those
+        # bins aren't real data, so they're skipped below.
+        first_level_time = min((h.time for h in h_level if h.state is not None), default=None) if h_level else None
         b_level = data_helpers.bin_data(h_level, bin_period, start, rounded_now)
         
         # Optional: Get power history to filter out charging periods
@@ -188,8 +194,10 @@ class OptionalLoad:
         if not b_level or len(b_level) < 2:
             return None
 
-        history_by_tod = defaultdict(list)
-        valid_count_by_tod = defaultdict(int) # Bins where the level is known, including ignored ones
+        # Sum the level changes for each day of the week and 5 minute slot of the day
+        delta_sum = np.zeros((7, 288))
+        delta_count = np.zeros((7, 288)) # Level changes included
+        valid_count = np.zeros((7, 288)) # Bins where the level is known, including ignored ones
         bins_since_charging = None # 5 minute bins since this load was last charging
         rejected_steps = 0
         for i in range(1, len(b_level)):
@@ -208,46 +216,44 @@ class OptionalLoad:
 
             if l1 is None or l2 is None or np.isnan(l1) or np.isnan(l2):
                 continue
-            valid_count_by_tod[b_level[i].time.time()] += 1
+            bin_time = b_level[i].time
+            if first_level_time is not None and bin_time < first_level_time:
+                continue
+            weekday, slot = bin_time.weekday(), (bin_time.hour * 60 + bin_time.minute) // bin_period
+            valid_count[weekday, slot] += 1
 
             if not recently_charging:
                 delta = l2 - l1
                 if self.level_delta_max_step is not None and abs(delta) > self.level_delta_max_step:
                     rejected_steps += 1
                     continue
-                history_by_tod[b_level[i].time.time()].append(delta)
+                delta_sum[weekday, slot] += delta
+                delta_count[weekday, slot] += 1
 
-        if not history_by_tod: return None
+        if not delta_count.any(): return None
 
-        # Calculate raw averages and apply cyclic smoothing
+        # Average for each slot of the day over all days. Net gains mode averages over every day with level data,
+        # counting ignored periods as no change, otherwise only over the included changes.
+        divisor = valid_count if self.level_delta_net_gains else delta_count
+        day_sum, day_divisor = delta_sum.sum(axis=0), divisor.sum(axis=0)
+        all_days = np.divide(day_sum, day_divisor, out=np.full(288, np.nan), where=day_divisor > 0)
+        smoothed = self._finish_level_delta_profile(all_days)
         all_tods = [(datetime.datetime.min + datetime.timedelta(minutes=j*5)).time() for j in range(288)]
-        if self.level_delta_net_gains:
-            # Average over every day with level data, counting ignored periods as no change
-            deltas = np.array([sum(history_by_tod[t]) / valid_count_by_tod[t] if valid_count_by_tod[t] else np.nan for t in all_tods])
-        else:
-            deltas = np.array([np.mean(history_by_tod[t]) if t in history_by_tod else np.nan for t in all_tods])
-        
-        if np.isnan(deltas).all():
-            deltas = np.zeros(288)
-        else:
-            valid_idx = np.where(~np.isnan(deltas))[0]
-            deltas = np.interp(np.arange(288), valid_idx, deltas[valid_idx], period=288)
 
-        # Apply 30-min cyclic moving average
-        window = 6
-        kernel = np.ones(window) / window
-        smoothed = np.convolve(np.tile(deltas, 3), kernel, mode='same')[288:576]
-
-        if self.level_delta_net_gains:
-            # Keep the shape of the losses but scale them so the daily total matches the net change. Clipping the gains
-            # alone would keep the losses they offset, e.g. a drive followed by charging away from home.
-            net_total = float(np.sum(smoothed))
-            losses = np.minimum(smoothed, 0.0)
-            loss_total = float(np.sum(losses))
-            smoothed = losses * (net_total / loss_total) if net_total < 0 and loss_total < 0 else np.zeros(288)
-        else:
-            # Constrain to negative only (losses) to ignore gains from sensor noise/balancing
-            smoothed = np.minimum(smoothed, 0.0)
+        self.weekday_delta_profile = None
+        if self.level_delta_by_weekday:
+            # Each day of the week, blended with the all-days average to steady days with little history
+            prior = self.LEVEL_DELTA_WEEKDAY_PRIOR_DAYS
+            all_days_filled = np.nan_to_num(all_days)
+            weekday_deltas = np.where(
+                (divisor + prior) > 0,
+                (delta_sum + prior * all_days_filled) / np.maximum(divisor + prior, 1e-9),
+                np.nan,
+            )
+            weekday_deltas[np.broadcast_to(np.isnan(all_days), weekday_deltas.shape) & (divisor == 0)] = np.nan
+            self.weekday_delta_profile = self._finish_level_delta_profile(weekday_deltas.reshape(-1)).reshape(7, 288)
+            daily_totals = ", ".join(f"{day} {-total:.1f}" for day, total in zip(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], self.weekday_delta_profile.sum(axis=1)))
+            logger.debug(f"Level loss by day of the week for optional load '{self.name}': {daily_totals}")
 
         logger.debug(f"Updated level loss profile for optional load '{self.name}' from {days_ago} days of history: {-float(np.sum(smoothed)):.2f} per day. Ignored {rejected_steps} implausible level steps.")
 
@@ -256,9 +262,46 @@ class OptionalLoad:
         self.last_profile_days_ago = days_ago
         return self.avg_delta_profile
 
+    def _finish_level_delta_profile(self, deltas: np.ndarray) -> np.ndarray:
+        """
+        Fill gaps, smooth and constrain a level change profile of whole days (288 slots per day). The profile is treated
+        as cyclic, so a weekly profile wraps from Sunday to Monday.
+        """
+        length = len(deltas)
+        if np.isnan(deltas).all():
+            deltas = np.zeros(length)
+        else:
+            valid_idx = np.where(~np.isnan(deltas))[0]
+            deltas = np.interp(np.arange(length), valid_idx, deltas[valid_idx], period=length)
+
+        # Apply 30-min cyclic moving average
+        window = 6
+        kernel = np.ones(window) / window
+        smoothed = np.convolve(np.tile(deltas, 3), kernel, mode='same')[length:2 * length]
+
+        days = smoothed.reshape(-1, 288)
+        if self.level_delta_net_gains:
+            # Keep the shape of the losses but scale them so each day's total matches the net change. Clipping the gains
+            # alone would keep the losses they offset, e.g. a drive followed by charging away from home.
+            for day in days:
+                net_total = float(np.sum(day))
+                losses = np.minimum(day, 0.0)
+                loss_total = float(np.sum(losses))
+                day[:] = losses * (net_total / loss_total) if net_total < 0 and loss_total < 0 else 0.0
+        else:
+            # Constrain to negative only (losses) to ignore gains from sensor noise/balancing
+            days[:] = np.minimum(days, 0.0)
+        return days.reshape(-1)
+
+    def level_delta_history_days(self) -> int:
+        """Days of history used to build the level change profile."""
+        return 14
+
     def forecast_level_delta(self, time_index) -> np.ndarray:
         """Predicts the rate of level change based on time of day profile."""
-        avg_delta = self.get_level_delta_avg()
+        avg_delta = self.get_level_delta_avg(days_ago=self.level_delta_history_days())
+        if avg_delta and self.weekday_delta_profile is not None:
+            return np.array([self.weekday_delta_profile[t.weekday(), (t.hour * 60 + t.minute) // 5] for t in time_index])
         if not avg_delta:
             # Default to zero or tiny negative loss if no history
             return np.full(len(time_index), -0.001 if self.load_type == "hot_water" else 0.0)

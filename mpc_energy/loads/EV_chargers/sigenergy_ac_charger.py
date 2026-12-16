@@ -9,6 +9,7 @@ class SigEnergyACCharger(EVCharger):
     EV Charger implementation for SigEnergy AC chargers.
     """
     plugged_in_entity_is_charger = True # The charger state entity reports any connected EV, including a guest EV
+    PLUGGED_IN_STATES = ["ev_ready", "charging", "reserving", "preparing"] # Charger states that mean an EV is connected
     def __init__(
             self, 
             name: str, 
@@ -68,6 +69,15 @@ class SigEnergyACCharger(EVCharger):
         self.max_start_attempts = 3 # Start attempts before backing off
         self.start_retry_backoff = 900.0 # Seconds between start attempts once backed off
 
+    def plugged_in_history_entity_id(self) -> str:
+        return self.charger_state_entity_id or ""
+
+    def state_means_plugged_in(self, state) -> bool | None:
+        state = str(state).strip() if state is not None else ""
+        if state.lower() in self.NO_DATA_STATES:
+            return None
+        return state in self.PLUGGED_IN_STATES
+
     def update_state(self):
         """
         Update the charger state by fetching the latest data from Home Assistant and checking whether a car is plugged in and adapting power limits.
@@ -75,7 +85,7 @@ class SigEnergyACCharger(EVCharger):
         state_payload = self.ha.get_state(self.charger_state_entity_id)
         self.charger_state = state_payload.get("state", "") if isinstance(state_payload, dict) else ""
         # For SigEnergy AC Chargers, these strings indicate a connection
-        self.car_plugged_in = self.charger_state in ["ev_ready", "charging", "reserving", "preparing"]
+        self.car_plugged_in = self.charger_state in self.PLUGGED_IN_STATES
         self.car_charging = self.charger_state in ["charging", "preparing"]
 
         self.available_phases = 3 if self.three_phase_available else 1

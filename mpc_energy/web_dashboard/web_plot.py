@@ -478,6 +478,17 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
                     line=dict(shape="hv") # Color will be assigned by Plotly default
                 ), row=2, col=1, secondary_y=True)
 
+            if load_data.get("plugged_in_forecast"):
+                fig.add_trace(go.Scatter(
+                    x=time_index,
+                    y=load_data["plugged_in_forecast"],
+                    name=f"{load_data.get('display_name', load_name)} Plugged In (Forecast)",
+                    line=dict(shape="hv", width=0),
+                    fill="tozeroy",
+                    opacity=0.15,
+                    hovertemplate="%{y:.0f}%<extra></extra>",
+                ), row=2, col=1, secondary_y=True)
+
             if "temp_c" in load_data and load_data["temp_c"] is not None:
                 # Add temperature trace on secondary Y axis
                 fig.add_trace(go.Scatter(

@@ -6,6 +6,10 @@
 * Fixed EV SOC drain forecast overestimating losses after charging away from home or SOC sensor glitches.
 * Added EV Charge Override to set an EV charger to Full Power, Min Power, Excess Solar or Off for a selected time.
 * Fixed SigEnergy live grid power ignoring the "- Import, + Export" sign convention.
+* Added EV Plugged In Forecasting, which learns the weekly plugged in pattern so the EV is charged enough to stay above its minimum SOC while away.
+* EV SOC drain forecast now learns each day of the week separately, from 4 weeks of history.
+* Added the plugged in forecast and day of the week drain profile to the Opt Load Debugger page.
+* Fixed optional load loss profiles counting days before Home Assistant's history starts as days with no losses.
 
 ## 0.10.0
 * Changed Generic TOU retailer to native 5 minute time windows.

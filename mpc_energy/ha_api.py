@@ -67,7 +67,7 @@ class HomeAssistantAPI:
         
         api_running = response.get("message") == "API running."
         if(not api_running): 
-            self.ha_went_down = True
+            self.ha_went_down_flag = True
         return api_running
 
     def ha_request(

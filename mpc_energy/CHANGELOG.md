@@ -10,6 +10,7 @@
 * EV SOC drain forecast now learns each day of the week separately, from 4 weeks of history.
 * Added the plugged in forecast and day of the week drain profile to the Opt Load Debugger page.
 * Fixed optional load loss profiles counting days before Home Assistant's history starts as days with no losses.
+* Fixed issue when house load went below 50w causing planning errors.
 
 ## 0.10.0
 * Changed Generic TOU retailer to native 5 minute time windows.

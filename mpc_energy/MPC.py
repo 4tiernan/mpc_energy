@@ -62,7 +62,10 @@ class MPC:
         self.optional_loads = optional_loads
         self.override_manager = override_manager
 
-        self.power_threshold = 0.2 # Threshold when comparing power values
+        # Tolerance (kW) when comparing power values from the MPC plan. Plan values are rounded to 2 dp, so this only
+        # needs to absorb rounding/solver noise (~0.01-0.02 kW). Keep it well below typical house load: if it exceeds the
+        # load, "battery idle, grid supplies load" becomes indistinguishable from "battery supplies load".
+        self.power_threshold = 0.05
 
         self.update_limits()    # Update fixed limits (some are required for config)
 
@@ -726,7 +729,12 @@ class MPC:
             return [self.convert_to_python(v) for v in obj]
         return obj
     
-    def determine_control_mode(self, data: Dict[str, Any], increment: int = 0, control_active: bool = True, power_threshold: float = 0.2) -> str:
+    def determine_control_mode(self, data: Dict[str, Any], increment: int = 0, control_active: bool = True, power_threshold: Optional[float] = None) -> str:
+        if power_threshold is None:
+            power_threshold = self.power_threshold
+        def approx_equal(a: float, b: float) -> bool:
+            return data_helpers.approx_equal(a, b, threshold=power_threshold)
+
         inverter_power = data["inverter_power"][increment]
         used_solar_power = data["solar_used"][increment]
         solar_available = data["solar_forecast"][increment]
@@ -734,18 +742,18 @@ class MPC:
         grid_net = data["grid_net"][increment] # if grid_net is positive we are importing power 
         battery_power = data["battery_power"][increment] # If battery_power is positive we are discharging, if negative we are charging
 
-        if((data_helpers.approx_equal(inverter_power, used_solar_power) and used_solar_power >= load_power + power_threshold and grid_net <= -power_threshold) or (data_helpers.approx_equal(inverter_power, self.plant.max_inverter_power) and used_solar_power > self.plant.max_inverter_power)):
+        if((approx_equal(inverter_power, used_solar_power) and used_solar_power >= load_power + power_threshold and grid_net <= -power_threshold) or (approx_equal(inverter_power, self.plant.max_inverter_power) and used_solar_power > self.plant.max_inverter_power)):
             if(control_active):
                 self.plant.export_all_solar() # Export if all solar is being exported or > max inverter and charging bat with excess
             return self.plant.ControlMode.EXPORT_ALL_SOLAR
         
         # Only allow solar to load if the battery isn't full. 
-        elif(data_helpers.approx_equal(inverter_power, load_power) and data_helpers.approx_equal(load_power, used_solar_power) and used_solar_power + power_threshold <= solar_available and data["soc"][increment] < self.soc_max - 2):
+        elif(approx_equal(inverter_power, load_power) and approx_equal(load_power, used_solar_power) and used_solar_power + power_threshold <= solar_available and data["soc"][increment] < self.soc_max - 2):
             if(control_active):
                 self.plant.solar_to_load() # If battery is not charging and solar is being curtailed, send solar straight to load
             return self.plant.ControlMode.SOLAR_TO_LOAD
         
-        elif(data_helpers.approx_equal(inverter_power, load_power) and data_helpers.approx_equal(used_solar_power+battery_power, load_power)):
+        elif(approx_equal(inverter_power, load_power) and approx_equal(used_solar_power+battery_power, load_power)):
             export_price = data["prices_sell"][increment]
 
             # If export price is non negative and the battery is within 2kWh of full, allow grid export by selecting Export Excess Solar.
@@ -759,7 +767,7 @@ class MPC:
         elif(inverter_power >= used_solar_power + power_threshold and inverter_power >= load_power + power_threshold):
             if(control_active):
                 export_limit = abs(grid_net)
-                if(data_helpers.approx_equal(inverter_power, self.inverter_p_max)): # If Inverter is at 100% in the plan make sure it is in reality
+                if(approx_equal(inverter_power, self.inverter_p_max)): # If Inverter is at 100% in the plan make sure it is in reality
                     export_limit = self.grid_export_limit
                 
                 self.plant.dispatch(grid_export_limit = export_limit)
@@ -770,7 +778,7 @@ class MPC:
                 self.plant.export_excess_solar(battery_charge_limit = abs(battery_power))
             return self.plant.ControlMode.EXPORT_EXCESS_SOLAR
         
-        elif(grid_net >= power_threshold and data_helpers.approx_equal(grid_net + solar_available, load_power)): # Check we are importing and just enough to cover the current load
+        elif(grid_net >= power_threshold and approx_equal(grid_net + solar_available, load_power)): # Check we are importing and just enough to cover the current load
             if(control_active):
                 self.plant.partial_grid_import() # If the plan calls for grid import but the inverter isn't charging, use partial grid import mode to allow the inverter to charge the battery with solar if possible to reduce grid import
             
@@ -779,7 +787,7 @@ class MPC:
 
         elif(grid_net >= power_threshold): # if grid_net is positive we are importing power
             if(control_active):
-                if(data_helpers.approx_equal(-inverter_power, self.inverter_p_max)): # If the plan calls for max charging, set the battery charge limit to the max.
+                if(approx_equal(-inverter_power, self.inverter_p_max)): # If the plan calls for max charging, set the battery charge limit to the max.
                     self.plant.import_power(battery_charge_limit = self.p_max_charge, grid_import_limit = self.grid_import_limit)
                 else:   
                     self.plant.import_power(battery_charge_limit = None, grid_import_limit = abs(grid_net)) # Battery power (- = Charge, + = Discharge)

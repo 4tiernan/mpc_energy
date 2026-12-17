@@ -425,7 +425,7 @@ class SigEnergyPlant(BasePlant):
             charge=self.max_charge_power,
             pv=self.max_pv_power,
             grid_export=grid_export_limit,
-            grid_import=0)
+            grid_import=self.max_import_power)
         
     def export_all_solar(self):
         self.working_mode = self.ControlMode.EXPORT_ALL_SOLAR
@@ -480,7 +480,7 @@ class SigEnergyPlant(BasePlant):
             discharge=self.max_discharge_power,
             charge=0,
             pv=self.max_pv_power,
-            grid_export=0,
+            grid_export=self.excess_solar_export_limit(),
             grid_import=0)
     
     def partial_grid_import(self): # Don't allow battery discharging and only allow grid import to cover load not met by solar, prioritising self consumption of solar over grid import.
@@ -491,7 +491,7 @@ class SigEnergyPlant(BasePlant):
             discharge=0,
             charge=self.max_charge_power,
             pv=self.max_pv_power,
-            grid_export=0,
+            grid_export=self.excess_solar_export_limit(),
             grid_import=self.max_import_power)
         
     def import_power(self, battery_charge_limit = None, pv_limit = None, grid_import_limit = None):
@@ -517,7 +517,7 @@ class SigEnergyPlant(BasePlant):
             discharge=self.max_discharge_power,
             charge=battery_charge_limit,
             pv=pv_limit,
-            grid_export=0,
+            grid_export=self.excess_solar_export_limit(),
             grid_import=grid_import_limit)
 
 
@@ -531,8 +531,8 @@ class SigEnergyPlant(BasePlant):
             discharge=self.max_discharge_power,
             charge=self.max_charge_power,
             pv=pv_limit,
-            grid_export=0,
-            grid_import=0)
+            grid_export=self.excess_solar_export_limit(),
+            grid_import=self.max_import_power)
     
     def run(self):
         self.maintain_control_mode()

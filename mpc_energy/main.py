@@ -153,13 +153,24 @@ def send_mobile_notification(title: str, message: str, channel: str | None = Non
         logger.error(f"Failed to send mobile notification. This likely means that the notification target is incorrect. Check the notification target and try again. Error sending notification: {notification_error}")
 
 last_error_mobile_notification_timestamp = 0
+
+recent_error_timestamps = []
+
 def PrintError(e: Exception) -> None:
-    """Log a runtime error and emit a Home Assistant persistent notification if available."""
-    global last_error_mobile_notification_timestamp
+    """Log a runtime error, and notify via Home Assistant if errors are recurring."""
+    global last_error_mobile_notification_timestamp, recent_error_timestamps
     logger.error(f"Exception occoured: {e}")
     if(not isinstance(e, MPCEnergyError)):
         traceback.print_exc() # Prints the full traceback to the console for unexpected errors
-    
+
+    now = time.time()
+    recent_error_timestamps = [t for t in recent_error_timestamps if now - t <= const.ERROR_NOTIFICATION_WINDOW_S]
+    recent_error_timestamps.append(now)
+    error_count = len(recent_error_timestamps)
+    if error_count < const.ERROR_NOTIFICATION_MIN_COUNT:
+        logger.info(f"Error {error_count}/{const.ERROR_NOTIFICATION_MIN_COUNT} within {const.ERROR_NOTIFICATION_WINDOW_S//60} minutes; notifications are only sent for repeated errors.")
+        return
+
     # If Home Assistant API object isn't initialized yet, we can't send HA notifications
     if ha is None:
         return
@@ -167,11 +178,11 @@ def PrintError(e: Exception) -> None:
     try:
         ha.create_persistent_notification(
             title="MPC Energy Error",
-            message=f"An error occurred: {e}. Check the MPC Energy Log for details."
+            message=f"{error_count} errors occurred in the last {const.ERROR_NOTIFICATION_WINDOW_S//60} minutes. Latest: {e}. Check the MPC Energy Log for details."
         )
-        if(config_manager.notification_target_option in ["error_warning", "both"] and config_manager.notification_target != "" and time.time() - last_error_mobile_notification_timestamp > 60*60): # If the user has selected to receive error warnings and it's been more than 60 minutes since the last error notification, send a new one
+        if(config_manager.notification_target_option in ["error_warning", "both"] and config_manager.notification_target != "" and time.time() - last_error_mobile_notification_timestamp > const.ERROR_MOBILE_NOTIFICATION_COOLDOWN_S): # If the user has selected to receive error warnings and it's been more than 60 minutes since the last error notification, send a new one
             last_error_mobile_notification_timestamp = time.time()
-            send_mobile_notification(title="MPC Energy Error", message=f"An error occurred: {e}. Check the MPC Energy Log for details.", channel="mpc_energy_error_warnings")
+            send_mobile_notification(title="MPC Energy Error", message=f"{error_count} errors occurred in the last {const.ERROR_NOTIFICATION_WINDOW_S//60} minutes. Latest: {e}. Check the MPC Energy Log for details.", channel="mpc_energy_error_warnings")
             
 
     except Exception as notification_error:
@@ -344,7 +355,7 @@ def check_for_spike(price_data: object) -> None:
     global last_spike_warning_timestamp, spike_found_timestamp
     max_price = -99999
     spike_index = None
-    if(time.time() - last_spike_warning_timestamp > 60*60): # If it's been more than 60 minutes since the last spike warning, check for new ones
+    if(time.time() - last_spike_warning_timestamp > const.SPIKE_WARNING_COOLDOWN_S): # If it's been more than 60 minutes since the last spike warning, check for new ones
         for i, feedIn in enumerate(price_data.feedIn_extrapolated_forecast[0:(1*(60//5))]): # Only check for spikes in the next hour
             rounded_price = round(feedIn)
             if(rounded_price > max_price):
@@ -360,7 +371,7 @@ def check_for_spike(price_data: object) -> None:
             if(spike_found_timestamp == 0): # If we haven't already recorded the time that the spike was found, do so now to start the 9 minute timer
                 spike_found_timestamp = time.time()
 
-            if(time.time() - spike_found_timestamp > 9*60): # If the spike has been present in the forecast for over 9 minutes, notify
+            if(time.time() - spike_found_timestamp > const.SPIKE_PERSISTENCE_BEFORE_NOTIFY_S): # If the spike has been present in the forecast for over 9 minutes, notify
                 last_spike_warning_timestamp = time.time()
 
                 spike_message = f"Feed in price spike forecasted! Upcoming feed in price is {max_price} c/kWh and will occur at {spike_time_24h}."
@@ -381,6 +392,9 @@ def run_controller(price_update: bool = False) -> None:
     global automatic_control, last_control_mode, price_data
     # If Auto control has been TURNED on, print a msg and reset flag
     selected_controller = ha_mqtt.energy_controller_selector.state
+
+    if price_data is not None:
+        plant.feed_in_price = price_data.feedIn_price # Lets the plant decide whether excess solar can be exported in each control mode
 
     if(ha_mqtt.automatic_control_switch.state == True):
         if(control_mode_override_manager.run(price_data)): # If the user selects manual control, don't allow another controller to run.

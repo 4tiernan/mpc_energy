@@ -62,10 +62,7 @@ class MPC:
         self.optional_loads = optional_loads
         self.override_manager = override_manager
 
-        # Tolerance (kW) when comparing power values from the MPC plan. Plan values are rounded to 2 dp, so this only
-        # needs to absorb rounding/solver noise (~0.01-0.02 kW). Keep it well below typical house load: if it exceeds the
-        # load, "battery idle, grid supplies load" becomes indistinguishable from "battery supplies load".
-        self.power_threshold = 0.05
+        self.power_threshold = const.POWER_THRESHOLD_KW # Tolerance when comparing power values (see const.py)
 
         self.update_limits()    # Update fixed limits (some are required for config)
 
@@ -76,19 +73,19 @@ class MPC:
 
         #self.N_5min = self.forecast_hrs * (60 // 5)
 
-        self.load_inflation_percentage = 20 # Percentage to inflate the load forecast by to ensure we don't run out in the morning.
-        self.load_correction_ramp_hours = 2 # Hours for actual-vs-forecast correction to fade back to 100% forecast
-        self.load_correction_ratio_min = 0.25 # Minimum multiplier allowed when current load is below forecast
-        self.load_correction_ratio_max = 2.0 # Maximum multiplier allowed when current load is above forecast
-        self.load_correction_deadband_kw = 0.5 # Ignore tiny differences between current actual and forecast load
+        self.load_inflation_percentage = const.LOAD_INFLATION_PERCENTAGE
+        self.load_correction_ramp_hours = const.LOAD_CORRECTION_RAMP_HOURS
+        self.load_correction_ratio_min = const.LOAD_CORRECTION_RATIO_MIN
+        self.load_correction_ratio_max = const.LOAD_CORRECTION_RATIO_MAX
+        self.load_correction_deadband_kw = const.LOAD_CORRECTION_DEADBAND_KW
         
         
         self.dt_5min = 5/60      # 5 minutes in hours
 
         # Reward and penalty settings
-        self.discharge_efficiency = 0.95
-        self.grid_import_penalty_cost = 0.00 # $/kWh penalty for using grid power
-        self.full_battery_reward = 0.03  # $/kWh — use this value to encourage the battery to be full by the end of the solar day
+        self.discharge_efficiency = const.DISCHARGE_EFFICIENCY
+        self.grid_import_penalty_cost = const.GRID_IMPORT_PENALTY_COST
+        self.full_battery_reward = const.FULL_BATTERY_REWARD
         self.charge_maintain_reward = 0.01 / (self.forecast_hrs*self.steps_per_hr*self.battery_capacity) # $/kWh / interval reward for maintaining higher SOC throughout the day, currently equates to 1c total over the whole day
         self.demand_tarrif = demand_tarrif # True if the selected site has a demand tarrif applied
         self.current_effective_price = 0 # Set to zero until we run an optimisation and determine the current effective price based on the MPC plan and current conditions

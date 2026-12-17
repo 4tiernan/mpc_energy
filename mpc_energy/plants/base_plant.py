@@ -40,6 +40,7 @@ class BasePlant(ABC):
         self.history_since_midnight = None
         
         self.working_mode = None
+        self.feed_in_price = None # Current feed in price (c/kWh), updated by the controller loop. None until the first price update.
 
         self.power_unit_scale = self.plant_config.get("power_unit_scale", "kW")
         self.power_scale_factor = 0.001 if self.power_unit_scale == "W" else 1.0
@@ -112,6 +113,14 @@ class BasePlant(ABC):
         """Maintain the current control mode (mainly export all solar)"""
         raise NotImplementedError("Maintain control mode method not implemented for this plant.")
     
+    def excess_solar_export_limit(self) -> float:
+        """Export limit for modes where the plan doesn't call for export.
+        Lets any excess solar (e.g. once the battery is full or at its charge limit) go to the grid instead of being
+        curtailed, unless the feed in price is negative (or not yet known), in which case export is blocked."""
+        if self.feed_in_price is not None and self.feed_in_price >= 0:
+            return self.max_export_power
+        return 0
+
     def get_safe_state(self, entity_id) -> str:
         """Fetches the state of the specified entity from Home Assistant. Raises an error if the entity is unavailable."""
         state_payload = self.ha.get_state(entity_id)

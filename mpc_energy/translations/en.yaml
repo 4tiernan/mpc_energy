@@ -57,7 +57,7 @@ configuration:
 
   notification_target_option:
     name: Notification Target Option
-    description: Use this to specify what notifications you would like to receive on the notification target.
+    description: Use this to specify what notifications you would like to receive on the notification target. Error warnings are only sent when 3 or more errors occur within 10 minutes.
 
   estimated_daily_load_energy_consumption:
     name: Estimated Daily Load Energy Consumption (kWh)

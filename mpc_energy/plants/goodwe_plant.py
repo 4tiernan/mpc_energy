@@ -428,7 +428,7 @@ class GoodWePlant(BasePlant):
             working_mode=self.working_mode,
             control_mode="battery_standby",
             ems_limit=0, 
-            export_limit=0
+            export_limit=self.excess_solar_export_limit()
         )
     
     def partial_grid_import(self):
@@ -437,7 +437,7 @@ class GoodWePlant(BasePlant):
             working_mode=self.working_mode,
             control_mode="buy_power",
             ems_limit=0, # Grid Import Power
-            export_limit=self.max_export_power
+            export_limit=self.excess_solar_export_limit()
         )
 
         
@@ -462,7 +462,7 @@ class GoodWePlant(BasePlant):
             working_mode=self.working_mode,
             control_mode="buy_power",
             ems_limit=grid_import_limit, 
-            export_limit=self.max_export_power
+            export_limit=self.excess_solar_export_limit()
         )
 
 
@@ -474,7 +474,7 @@ class GoodWePlant(BasePlant):
             working_mode=self.working_mode,
             control_mode="auto",
             ems_limit=0,
-            export_limit=0
+            export_limit=self.excess_solar_export_limit()
         )
     
     def run(self):

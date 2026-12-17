@@ -14,6 +14,7 @@
 * Fixed issue when house load went below 50w causing planning errors.
 * Error notifications now only fire when 3 or more errors occour within 10 mintues to stop random errors. 
 * Removed unnessesary import and export limitations to reduce wasted excess solar power. 
+* Added switch to turn off control mode shadings in MPC plot.
 
 ## 0.10.0
 * Changed Generic TOU retailer to native 5 minute time windows.

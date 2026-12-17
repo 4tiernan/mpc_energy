@@ -123,12 +123,6 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
     col1, col2, col3, col4, col5, col6, col7 = st.columns(7)
 
     col1.subheader("🔋 MPC Plan Dashboard")
-    show_mode_shading = col1.toggle(
-        "Show control mode shading",
-        value=True,
-        key="show_control_mode_shading", # Keyed so the choice persists across auto-refreshes
-        help="Shade the background of the plot with the planned control mode for each part of the MPC plan.",
-    )
 
     # Live operating status (no extra HA sensors required; pulled from the existing MPC output payload)
     operating_mode = output.get("operating_mode", "Initialising")
@@ -159,6 +153,13 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
 
     col6.write(f"<span style='font-size: 0.9em'><b>Operating Mode</b></span><br><span style='font-size: 0.9em'>{str(operating_mode)}</span>", unsafe_allow_html=True)
     col7.write(f"<span style='font-size: 0.9em'><b>Override Remaining</b></span><br><span style='font-size: 0.9em'>{'Active: ' + str(round(override_remaining/60, 1)) + ' min' if manual_override and override_remaining > 0 else 'Not active'}</span>", unsafe_allow_html=True)
+
+    show_mode_shading = st.toggle(
+        "Show control mode shading",
+        value=True,
+        key="show_control_mode_shading", # Keyed so the choice persists across auto-refreshes
+        help="Shade the background of the plot with the planned control mode for each part of the MPC plan.",
+    )
 
     # -------------------------------
     # Extract limits safely

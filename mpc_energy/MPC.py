@@ -624,6 +624,8 @@ class MPC:
                     optional_loads_results[load.name] = res
                 except Exception as e:
                     logger.warning(f"Failed to get results from optional load '{load.name}'. Error: {e}")
+                if hasattr(load, "update_solar_available_sensor"):
+                    load.update_solar_available_sensor(self, time_index, now)
 
             self.profit_remaining_today = round(float(forecast_profit_today), 2)
             self.profit_tomorrow = round(float(forecast_profit_tomorrow), 2)

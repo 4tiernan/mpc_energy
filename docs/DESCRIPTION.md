@@ -54,6 +54,7 @@ These are MQTT-discovered controls and are still relevant when auditing MQTT ent
 - **Select:** `Control Mode Override Duration` sets the duration of the control mode override to 5, 15, 30 or 60 minutes or until the relevant price changes.
 - **Select:** `<EV name> Charge Override` (one per EV load) manually overrides the EV charger: `Full Power`, `Min Power`, `Excess Solar` (charges only from solar that would otherwise be exported, starting once there's enough for the charger's minimum power) or `Off`. It's set back to `Disabled` when the override finishes or the EV is unplugged, and only acts while `Automatic Control` is on.
 - **Select:** `<EV name> Charge Override Duration` sets the duration of the EV charge override, from 15 minutes to 12 hours, or until the EV is unplugged.
+- **Sensor:** `<EV name> Solar kWh Available` (one per EV load) is the solar energy left in today's plan that an EV on this charger could take without using the grid or home battery, whether or not an EV is plugged in. It's the planned export and curtailment (plus any solar charging already planned for this EV), limited to the charger's max power, and leaves out times below the charger's min power or when exporting pays more than the EV's charge reward.
 
 ---
 

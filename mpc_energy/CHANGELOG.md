@@ -9,6 +9,7 @@
 * Added EV Plugged In Forecasting, which learns the weekly plugged in pattern so the EV is charged enough to stay above its minimum SOC while away.
 * EV SOC drain forecast now learns each day of the week separately, from 4 weeks of history.
 * Added the plugged in forecast and day of the week drain profile to the Opt Load Debugger page.
+* Added `<EV name> Solar kWh Available` sensor showing the spare solar left today that an EV could charge from.
 * Fixed optional load loss profiles counting days before Home Assistant's history starts as days with no losses.
 * Fixed issue when house load went below 50w causing planning errors.
 

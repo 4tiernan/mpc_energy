@@ -141,15 +141,6 @@ class EVLoad(OptionalLoad):
         # Instance-specific manual charge override and duration selectors
         self.charge_override = EVChargeOverride(self.name, self.ha_mqtt)
 
-        # Spare solar the plan has for an EV, whether or not one is plugged in
-        from ha_mqtt import CreateSensor
-        self.solar_available_sensor = CreateSensor(
-            name=f"{self.name} Solar kWh Available",
-            unique_id=f"ev_solar_kwh_available_{self.name.lower().replace(' ', '_')}",
-            unit_of_measurement="kWh",
-        )
-        self.solar_available_kwh_sent = None
-
     def settings_changed(self) -> bool:
         """Detects if EV settings have changed via MQTT selectors."""
         if not hasattr(self, "ev_charging_mode_selector"):
@@ -599,43 +590,6 @@ class EVLoad(OptionalLoad):
         if display_name != self.name:
             results["display_name"] = display_name
         return results
-
-    def solar_available_kwh(self, mpc, time_index, now) -> float:
-        """Solar energy left today that an EV on this charger could take without importing or using the home battery.
-
-        Counts, per timestep, the planned export and curtailment plus any solar charging already planned for this EV,
-        limited to the charger's max power. Timesteps below the charger's min power, or where the export price is worth
-        more than the EV charge reward (so the plan would rather export), are not counted.
-        """
-        export = np.asarray(mpc.grid_export.value, dtype=float)
-        curtail = np.asarray(mpc.solar_curtail.value, dtype=float)
-        grid_import = np.asarray(mpc.grid_import.value, dtype=float)
-        discharge = np.asarray(mpc.p_discharge.value, dtype=float)
-        p_ev = np.asarray(self.p_ev.value, dtype=float) if self.p_ev.value is not None else np.zeros(len(export))
-
-        threshold = mpc.power_threshold
-        # This EV's planned charging only counts as solar when nothing is coming from the grid or the battery
-        ev_from_solar = np.where((grid_import <= threshold) & (discharge <= threshold), p_ev, 0.0)
-        spare_kw = np.minimum(export + curtail + ev_from_solar, self.max_charge_power_kw)
-        spare_kw[spare_kw < max(self.min_charge_power_kw, threshold)] = 0.0
-        spare_kw[np.asarray(mpc.prices_sell, dtype=float) * 100.0 >= self.reward_cents_per_kwh] = 0.0
-
-        today = now.date()
-        today_mask = np.array([ts.date() == today for ts in time_index[:len(spare_kw)]], dtype=bool)
-        return float(np.sum(spare_kw[today_mask]) * mpc.dt_5min)
-
-    def update_solar_available_sensor(self, mpc, time_index, now) -> None:
-        sensor = getattr(self, "solar_available_sensor", None)
-        if sensor is None or self.max_charge_power_kw <= 0:
-            return
-        try:
-            kwh = round(self.solar_available_kwh(mpc, time_index, now), 1)
-        except Exception as e:
-            logger.warning(f"EV '{self.name}': couldn't work out the solar kWh available. Error: {e}")
-            return
-        if kwh != self.solar_available_kwh_sent:
-            sensor.set_state(kwh)
-            self.solar_available_kwh_sent = kwh
 
     # --- Manual charge override ---
     EXCESS_SOLAR_MARGIN_KW = 0.1 # Keep a small export so the EV doesn't draw from the grid or battery

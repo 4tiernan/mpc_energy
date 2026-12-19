@@ -341,6 +341,24 @@ profit_tomorrow_sensor = CreateSensor(
     unit_of_measurement="$"
 )
 
+excess_solar_today_sensor = CreateSensor(
+    name = "Excess Solar Remaining Today",
+    unique_id="excess_solar_kwh_today",
+    unit_of_measurement="kWh"
+)
+
+excess_solar_tomorrow_sensor = CreateSensor(
+    name = "Excess Solar Tomorrow",
+    unique_id="excess_solar_kwh_tomorrow",
+    unit_of_measurement="kWh"
+)
+
+excess_solar_day_after_sensor = CreateSensor(
+    name = "Excess Solar Day After Tomorrow",
+    unique_id="excess_solar_kwh_day_after",
+    unit_of_measurement="kWh"
+)
+
 kwh_discharged_sensor = CreateSensor(
     name = "kWh Discharged",
     unique_id="kwh_discharged_python",
@@ -441,6 +459,9 @@ def initalise_entities(): # Initalise entities and get them discovered by the ha
     net_profit_sensor.set_state(0)
     profit_remaining_today_sensor.set_state(0)
     profit_tomorrow_sensor.set_state(0)
+    excess_solar_today_sensor.set_state(0)
+    excess_solar_tomorrow_sensor.set_state(0)
+    excess_solar_day_after_sensor.set_state(0)
     control_mode_override_selector.set_state("Disabled")
     control_mode_override_duration_selector.set_state("15")
     curtailment_status_sensor.set_state(0)

@@ -126,6 +126,7 @@ class MPC:
         self.profit_remaining_today = 0
         self.profit_tomorrow = 0
         self.next_grid_interaction_kwh = 0.0
+        self.excess_solar_kwh = [0.0, 0.0, 0.0] # Planned excess solar for today, tomorrow and the day after
 
         self.update_forecast_horizon()
 
@@ -599,6 +600,11 @@ class MPC:
                 elif ts.date() == tomorrow:
                     forecast_profit_tomorrow += interval_profit[t]
 
+            try:
+                self.excess_solar_kwh = self.calculate_excess_solar_kwh(time_index, now)
+            except Exception as e:
+                logger.warning(f"Couldn't work out the excess solar kWh. Error: {e}")
+
             # Round all the mpc data to 2 dp
             battery_power = [round(x, 2) for x in battery_power]
             battery_soc = [round(x, 2) for x in self.soc.value.tolist()]
@@ -621,8 +627,6 @@ class MPC:
                     optional_loads_results[load.name] = res
                 except Exception as e:
                     logger.warning(f"Failed to get results from optional load '{load.name}'. Error: {e}")
-                if hasattr(load, "update_solar_available_sensor"):
-                    load.update_solar_available_sensor(self, time_index, now)
 
             self.profit_remaining_today = round(float(forecast_profit_today), 2)
             self.profit_tomorrow = round(float(forecast_profit_tomorrow), 2)
@@ -806,6 +810,28 @@ class MPC:
             plan_modes.append(mode)
         return plan_modes
     
+    def calculate_excess_solar_kwh(self, time_index, now) -> List[float]:
+        """Planned excess solar (kWh) for today (remaining), tomorrow and the day after.
+
+        Excess solar is solar the plan doesn't use on site: what it curtails plus what it exports, leaving out
+        any export that comes from the home battery. Days the horizon doesn't fully cover only count what's in it.
+        """
+        export = np.asarray(self.grid_export.value, dtype=float)
+        curtail = np.asarray(self.solar_curtail.value, dtype=float)
+        discharge = np.asarray(self.p_discharge.value, dtype=float)
+        solar = np.asarray(self.solar_5min, dtype=float)[:len(export)]
+
+        excess_kw = np.minimum(curtail + np.maximum(export - discharge, 0.0), solar)
+        excess_kw[excess_kw < self.power_threshold] = 0.0
+
+        today = now.date()
+        excess_kwh = [0.0, 0.0, 0.0]
+        for t, ts in enumerate(time_index[:len(excess_kw)]):
+            day = (ts.date() - today).days
+            if 0 <= day < len(excess_kwh):
+                excess_kwh[day] += float(excess_kw[t]) * self.dt_5min
+        return [round(kwh, 1) for kwh in excess_kwh]
+
     def calculate_next_grid_interaction_kwh(self, grid_net: List[float]) -> float:
         """Return the upcoming contiguous import/export interaction energy in kWh, ignoring blips < 0.5 kWh."""
         interaction = self._get_next_significant_interaction(grid_net)

@@ -21,6 +21,8 @@
 * Removed unnessesary import and export limitations to reduce wasted excess solar power. 
 * Added switch to turn off control mode shadings in MPC plot.
 * Added a Days to Show selector to the MPC plot (1, 2, 3 or 7 days).
+* Replaced the Profit Tomorrow figure on the dashboard with a table of the forecast profit for each day of the plan.
+* Added `day_3_profit` to `day_7_profit` attributes (and their dates) to the Profit Tomorrow sensor.
 
 ## 0.10.0
 * Changed Generic TOU retailer to native 5 minute time windows.

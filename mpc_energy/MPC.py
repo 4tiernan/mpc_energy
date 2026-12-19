@@ -125,6 +125,7 @@ class MPC:
         # Profit Variables
         self.profit_remaining_today = 0
         self.profit_tomorrow = 0
+        self.daily_profit_forecast = [] # [{"date": ISO date, "profit": $}] for each day of the plan, today first
         self.next_grid_interaction_kwh = 0.0
         self.excess_solar_kwh = [0.0, 0.0, 0.0] # Planned excess solar for today, tomorrow and the day after
 
@@ -586,16 +587,21 @@ class MPC:
             )
 
             today = now.date()
-            tomorrow = today + timedelta(days=1)
 
-            forecast_profit_today = 0.0
-            forecast_profit_tomorrow = 0.0
-
+            # Profit per day for every day the horizon fully covers (today counts from now)
+            daily_profit = {}
             for t, ts in enumerate(time_index):
-                if ts.date() == today:
-                    forecast_profit_today += interval_profit[t]
-                elif ts.date() == tomorrow:
-                    forecast_profit_tomorrow += interval_profit[t]
+                daily_profit[ts.date()] = daily_profit.get(ts.date(), 0.0) + float(interval_profit[t])
+            horizon_end_date = (time_index[-1] + timedelta(minutes=5)).date() if len(time_index) else today
+            daily_profit_forecast = [
+                {"date": day.isoformat(), "profit": round(profit, 2)}
+                for day, profit in sorted(daily_profit.items())
+                if day == today or day < horizon_end_date # Leave out the last day if the horizon only covers part of it
+            ]
+
+            self.daily_profit_forecast = daily_profit_forecast
+            forecast_profit_today = daily_profit.get(today, 0.0)
+            forecast_profit_tomorrow = daily_profit.get(today + timedelta(days=1), 0.0)
 
             try:
                 self.excess_solar_kwh = self.calculate_excess_solar_kwh(time_index, now)
@@ -643,6 +649,7 @@ class MPC:
                 "profit_already_today": float(self.daily_profit),
                 "profit_remaining_today": self.profit_remaining_today,
                 "profit_tomorrow": self.profit_tomorrow,
+                "daily_profit_forecast": daily_profit_forecast,
                 "inverter_power": inverter_power,
                 "solar_forecast": solar_forecast_power,
                 "solar_used": solar_used_power,

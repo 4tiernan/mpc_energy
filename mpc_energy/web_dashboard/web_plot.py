@@ -69,6 +69,30 @@ def get_segment_width(start_x: Any, end_x: Any) -> float:
 
 
 
+def render_daily_profit_table(st: Any, daily_profit_forecast: Sequence[dict[str, Any]]) -> None:
+    """Show the MPC's forecast profit for each day of the plan as a one row table, with a total."""
+    if not daily_profit_forecast:
+        return
+
+    row = {}
+    for i, day in enumerate(daily_profit_forecast):
+        date = datetime.date.fromisoformat(day["date"])
+        if i == 0:
+            label = "Today (remaining)"
+        elif i == 1:
+            label = "Tomorrow"
+        else:
+            label = date.strftime("%a %d %b")
+        row[label] = day["profit"]
+    row["Total"] = round(sum(day["profit"] for day in daily_profit_forecast), 2)
+
+    st.dataframe(
+        [row],
+        hide_index=True,
+        width="stretch",
+        column_config={label: st.column_config.NumberColumn(label, format="$%.2f") for label in row},
+    )
+
 DAYS_TO_SHOW_OPTIONS = [1, 2, 3, 7]
 DEFAULT_DAYS_TO_SHOW = 3
 
@@ -143,7 +167,7 @@ def calculate_segment_energy_and_profit(
 def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
     """Render the MPC forecast dashboard, including runtime mode and profit summaries."""
 
-    col1, col2, col3, col4, col5, col6, col7 = st.columns(7)
+    col1, col2, col3, col5, col6, col7 = st.columns(6)
 
     col1.subheader("🔋 MPC Plan Dashboard")
 
@@ -163,11 +187,6 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
         value=f"${st.session_state.mpc_output['profit_remaining_today']:.2f}"
     )    
 
-    col4.metric(
-        label="Profit Tomorrow",
-        value=f"${st.session_state.mpc_output['profit_tomorrow']:.2f}"
-    )
-
     if(output["demand_tarrif"]):
         col5.metric(
             label="Peak Demand (During Demand Window)",
@@ -176,6 +195,8 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
 
     col6.write(f"<span style='font-size: 0.9em'><b>Operating Mode</b></span><br><span style='font-size: 0.9em'>{str(operating_mode)}</span>", unsafe_allow_html=True)
     col7.write(f"<span style='font-size: 0.9em'><b>Override Remaining</b></span><br><span style='font-size: 0.9em'>{'Active: ' + str(round(override_remaining/60, 1)) + ' min' if manual_override and override_remaining > 0 else 'Not active'}</span>", unsafe_allow_html=True)
+
+    render_daily_profit_table(st, output.get("daily_profit_forecast", []))
 
     toggle_col, days_col = st.columns([1, 2])
     show_mode_shading = toggle_col.toggle(

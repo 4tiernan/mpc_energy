@@ -32,7 +32,7 @@ This document lists:
 | Export Profits Today | `$` | Accumulated export profit today. |
 | Net Profits Today | `$` | Net daily profit. (Negative indicates a net cost, excludes daily usage and Amber fees)|
 | Profit Remaining Today | `$` | MPC forecast additional profit remaining for current day. |
-| Profit Tomorrow | `$` | MPC forecast profit for tomorrow. |
+| Profit Tomorrow | `$` | MPC forecast profit for tomorrow. Attributes `day_3_profit` to `day_7_profit` (with `day_N_date`) give the forecast profit for days 3 to 7, where today is day 1. |
 | Excess Solar Remaining Today | `kWh` | Solar left in today's plan that isn't used on site (planned curtailment plus solar export, excluding battery export). Useful for deciding when to run extra loads like an EV. |
 | Excess Solar Tomorrow | `kWh` | Planned excess solar for tomorrow. |
 | Excess Solar Day After Tomorrow | `kWh` | Planned excess solar for the day after tomorrow. |

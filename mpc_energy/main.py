@@ -362,7 +362,23 @@ def set_sensor_if_changed(sensor: object, value: object) -> None:
     cache_key = id(sensor)
     if sensor_state_cache.get(cache_key) != value:
         sensor.set_state(value)
-        sensor_state_cache[cache_key] = value   
+        sensor_state_cache[cache_key] = value
+
+def set_attributes_if_changed(sensor: object, attributes: dict) -> None:
+    """Set a sensor's attributes only when they differ from the last ones sent."""
+    cache_key = (id(sensor), "attributes")
+    if sensor_state_cache.get(cache_key) != attributes:
+        sensor.set_attributes(attributes)
+        sensor_state_cache[cache_key] = attributes
+
+def profit_forecast_attributes(daily_profit_forecast: list) -> dict:
+    """Profit forecast for days 3 to 7 of the plan (today is day 1), as Profit Tomorrow sensor attributes."""
+    attributes = {}
+    for day_number, day in enumerate(daily_profit_forecast, start=1):
+        if 3 <= day_number <= 7:
+            attributes[f"day_{day_number}_date"] = day["date"]
+            attributes[f"day_{day_number}_profit"] = day["profit"]
+    return attributes
 
 # Update HA MQTT sensors
 def update_sensors(price_data: object) -> None:
@@ -386,6 +402,7 @@ def update_sensors(price_data: object) -> None:
     set_sensor_if_changed(ha_mqtt.net_profit_sensor, round(plant.daily_net_profit, 2))
     set_sensor_if_changed(ha_mqtt.profit_remaining_today_sensor, round(mpc.profit_remaining_today, 2))
     set_sensor_if_changed(ha_mqtt.profit_tomorrow_sensor, round(mpc.profit_tomorrow, 2))
+    set_attributes_if_changed(ha_mqtt.profit_tomorrow_sensor, profit_forecast_attributes(mpc.daily_profit_forecast))
     set_sensor_if_changed(ha_mqtt.excess_solar_today_sensor, mpc.excess_solar_kwh[0])
     set_sensor_if_changed(ha_mqtt.excess_solar_tomorrow_sensor, mpc.excess_solar_kwh[1])
     set_sensor_if_changed(ha_mqtt.excess_solar_day_after_sensor, mpc.excess_solar_kwh[2])

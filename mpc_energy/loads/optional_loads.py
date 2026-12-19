@@ -82,6 +82,7 @@ class OptionalLoad:
     level_delta_net_gains = False # Offset losses with gains not caused by this load's charging (e.g. an EV charged away from home), rather than ignoring
                                   # the gains. Ignored periods (charging, glitches) count as no change, so the profile averages over every day.
     level_delta_by_weekday = False # Also build a profile for each day of the week, for loads used on a weekly pattern (e.g. an EV)
+    level_delta_keep_gains = False # Keep gains in the profile, for loads that gain level on their own at certain times of day (e.g. solar hot water)
     LEVEL_DELTA_WEEKDAY_PRIOR_DAYS = 1.0 # Days of the all-days average blended into each day of the week, so one unusual week doesn't dominate
 
     def __init__(
@@ -206,8 +207,14 @@ class OptionalLoad:
         if not b_level or len(b_level) < 2:
             return None
 
-        # Energy charged each date, from the power history (for the dashboard)
         power_scale = getattr(self, "power_scale_factor", 1.0)
+        power_kw = np.nan_to_num(np.array([b.avg_state for b in b_power], dtype=float)) * power_scale
+        charging_threshold = self._charging_threshold_kw(power_kw)
+        # Level gained per kWh charged. When known, charging periods are kept and the charger's share of the change is taken out.
+        gain_per_kwh = self._level_gain_per_kwh(power_kw) if first_power_time is not None else None
+        net_gains = self.level_delta_net_gains or gain_per_kwh is not None
+
+        # Energy charged each date, from the power history (for the dashboard)
         daily_charged = defaultdict(float)
         for b in b_power:
             if first_power_time is not None and b.time >= first_power_time and b.avg_state is not None and not np.isnan(b.avg_state):
@@ -226,7 +233,7 @@ class OptionalLoad:
             # Only look at deltas where level is known and power is negligible (not charging)
             is_charging = False
             if i < len(b_power) and b_power[i].avg_state is not None:
-                is_charging = b_power[i].avg_state > 0.05
+                is_charging = power_kw[i] > charging_threshold
 
             if is_charging:
                 bins_since_charging = 0
@@ -239,13 +246,18 @@ class OptionalLoad:
             bin_time = b_level[i].time
             if first_level_time is not None and bin_time < first_level_time:
                 continue
+            if gain_per_kwh is not None and bin_time < first_power_time:
+                continue
             weekday, slot = bin_time.weekday(), (bin_time.hour * 60 + bin_time.minute) // bin_period
             valid_count[weekday, slot] += 1
             day = daily[bin_time.date()]
             day["valid_bins"] += 1
 
-            if not recently_charging:
+            if gain_per_kwh is not None or not recently_charging:
                 delta = l2 - l1
+                if gain_per_kwh is not None:
+                    # The change is between the averages of two bins, so it's caused by the power across both of them
+                    delta -= (power_kw[i-1] + power_kw[i]) / 2 * bin_period / 60 * gain_per_kwh
                 if self.level_delta_max_step is not None and abs(delta) > self.level_delta_max_step:
                     rejected_steps += 1
                     continue
@@ -258,10 +270,10 @@ class OptionalLoad:
 
         # Average for each slot of the day over all days. Net gains mode averages over every day with level data,
         # counting ignored periods as no change, otherwise only over the included changes.
-        divisor = valid_count if self.level_delta_net_gains else delta_count
+        divisor = valid_count if net_gains else delta_count
         day_sum, day_divisor = delta_sum.sum(axis=0), divisor.sum(axis=0)
         all_days = np.divide(day_sum, day_divisor, out=np.full(288, np.nan), where=day_divisor > 0)
-        smoothed = self._finish_level_delta_profile(all_days)
+        smoothed = self._finish_level_delta_profile(all_days, net_gains)
         all_tods = [(datetime.datetime.min + datetime.timedelta(minutes=j*5)).time() for j in range(288)]
 
         self.weekday_delta_profile = None
@@ -275,17 +287,17 @@ class OptionalLoad:
                 np.nan,
             )
             weekday_deltas[np.broadcast_to(np.isnan(all_days), weekday_deltas.shape) & (divisor == 0)] = np.nan
-            self.weekday_delta_profile = self._finish_level_delta_profile(weekday_deltas.reshape(-1)).reshape(7, 288)
+            self.weekday_delta_profile = self._finish_level_delta_profile(weekday_deltas.reshape(-1), net_gains).reshape(7, 288)
             daily_totals = ", ".join(f"{day} {-total:.1f}" for day, total in zip(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], self.weekday_delta_profile.sum(axis=1)))
             logger.debug(f"Level loss by day of the week for optional load '{self.name}': {daily_totals}")
 
         logger.debug(f"Updated level loss profile for optional load '{self.name}' from {days_ago} days of history: {-float(np.sum(smoothed)):.2f} per day. Ignored {rejected_steps} implausible level steps.")
 
         # Level lost each full day (a positive number, in level units), counted the same way as the profile:
-        # net of gains in net gains mode, otherwise only the drops
+        # net of gains in net gains mode, otherwise only the drops. Negative for a net gain, if gains are kept.
         today = now.date()
         self.daily_level_loss = {
-            date: max(-day["net"], 0.0) if self.level_delta_net_gains else -day["losses"]
+            date: -day["net"] if self.level_delta_keep_gains else max(-day["net"], 0.0) if net_gains else -day["losses"]
             for date, day in sorted(daily.items())
             if date != today and day["valid_bins"] >= 0.8 * 288
         }
@@ -297,7 +309,18 @@ class OptionalLoad:
         self.last_profile_days_ago = days_ago
         return self.avg_delta_profile
 
-    def _finish_level_delta_profile(self, deltas: np.ndarray) -> np.ndarray:
+    def _charging_threshold_kw(self, power_kw: np.ndarray) -> float:
+        """Power above which the load counts as charging, rather than idle."""
+        return 0.05
+
+    def _level_gain_per_kwh(self, power_kw: np.ndarray) -> float | None:
+        """
+        Level gained per kWh charged, for loads where it's known well enough to take charging out of the level changes.
+        None to ignore charging periods instead.
+        """
+        return None
+
+    def _finish_level_delta_profile(self, deltas: np.ndarray, net_gains: bool) -> np.ndarray:
         """
         Fill gaps, smooth and constrain a level change profile of whole days (288 slots per day). The profile is treated
         as cyclic, so a weekly profile wraps from Sunday to Monday.
@@ -314,8 +337,11 @@ class OptionalLoad:
         kernel = np.ones(window) / window
         smoothed = np.convolve(np.tile(deltas, 3), kernel, mode='same')[length:2 * length]
 
+        if self.level_delta_keep_gains:
+            return smoothed
+
         days = smoothed.reshape(-1, 288)
-        if self.level_delta_net_gains:
+        if net_gains:
             # Keep the shape of the losses but scale them so each day's total matches the net change. Clipping the gains
             # alone would keep the losses they offset, e.g. a drive followed by charging away from home.
             for day in days:

@@ -29,6 +29,7 @@ selected_load_name = st.selectbox("Select Load to Diagnose", options=[l.name for
 load = next(l for l in opt_loads if l.name == selected_load_name)
 
 is_ev = load.load_type == "ev"
+is_solar_hw = getattr(load, "hot_water_type", None) == "solar" # Gains heat on its own, so its losses are net of solar and can be negative
 default_days = min(load.level_delta_history_days(), 56)
 c_days, c_day = st.columns([3, 1])
 days_to_analyze = c_days.slider("Historical Days to Analyze", 1, 56, default_days, key=f"days_{selected_load_name}",
@@ -73,7 +74,7 @@ if not avg_delta_dict:
 # kWh per unit of level lost
 if load.load_type == "hot_water":
     kwh_per_level_unit = float(getattr(load, 'volume_l', 0)) * 4.186 / 3600.0 # per °C
-    loss_label = "Heat Lost"
+    loss_label = "Net Heat Lost (after solar)" if is_solar_hw else "Heat Lost"
 else:
     kwh_per_level_unit = float(getattr(load, 'capacity_kwh', 0)) / 100.0 # per % SOC
     loss_label = "Energy Used (driving)" if is_ev else "Energy Lost"
@@ -104,7 +105,9 @@ else:
     st.subheader("Average by Day of the Week")
     by_weekday = [[kwh for d, kwh in zip(loss_dates, loss_kwh) if d.weekday() == w] for w in range(7)]
     weekday_labels = [f"{name} ({len(v)} day{'s' if len(v) != 1 else ''})" for name, v in zip(day_names, by_weekday)]
-    if weekday_profile is not None:
+    if is_solar_hw:
+        forecast_kwh = [-float(np.sum(list(avg_delta_dict.values()))) * kwh_per_level_unit] * 7
+    elif weekday_profile is not None:
         forecast_kwh = [max(-float(np.sum(weekday_profile[w])), 0.0) * kwh_per_level_unit for w in range(7)]
     else:
         forecast_kwh = [max(-float(np.sum(list(avg_delta_dict.values()))), 0.0) * kwh_per_level_unit] * 7
@@ -168,7 +171,7 @@ fig.update_layout(
 st.plotly_chart(fig, width='stretch')
 
 c1, c2, c3 = st.columns(3)
-c1.metric("Avg Daily Loss (kWh)", round(sum(powers) * (5/60), 2))
+c1.metric("Avg Daily Net Loss (kWh)" if is_solar_hw else "Avg Daily Loss (kWh)", round(sum(powers) * (5/60), 2))
 c2.metric("Peak Loss Power (W)", round(max(powers)*1000 if powers else 0, 1))
 c3.metric(f"Max 5m {unit} Drop", round(-min(deltas) if deltas else 0, 3))
 

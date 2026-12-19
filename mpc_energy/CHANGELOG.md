@@ -32,6 +32,11 @@
 * Added the Load Energy page (replacing the Load Debugger) showing each day's household energy use, day of the week averages and the forecast load profile.
 * Renamed the Opt Load Debugger page to Opt Load Energy and added each day's energy use and day of the week averages.
 * Effective Price is now the cost of running an extra 1 kW load for the next hour, found by solving the plan again with that load, instead of the price of the next grid interaction. It includes battery wear and demand charges.
+* Added a Hot Water System Type setting (Conventional Electric, Heat Pump or Solar with Electric Booster). Only solar tanks are forecast to heat up on their own, and heat pumps use a COP setting. <font color="red">Existing hot water loads are treated as Conventional Electric until changed on the Optional Loads page</font>.
+* Fixed the hot water Rated Power setting being ignored, with 3.6 kW always used instead.
+* Fixed the hot water forecast overestimating heat losses, by taking the heater's energy out of the temperature history instead of ignoring the times it was heating.
+* Fixed the hot water forecast treating a heater with a power sensor in W as always heating if it used any standby power.
+* Fixed the hot water power unit defaulting to W for new loads.
 
 ## 0.10.0
 * Changed Generic TOU retailer to native 5 minute time windows.

@@ -2,6 +2,7 @@ import streamlit as st
 
 import loads.optional_loads as optional_loads
 import loads.EV_chargers.EV_charger as ev_charger
+from loads.HW_load import HOT_WATER_TYPES, DEFAULT_HOT_WATER_TYPE, DEFAULT_HEAT_PUMP_COP
 from web_dashboard.common import render_sidebar
 import config_manager
 
@@ -183,6 +184,25 @@ for idx, row in enumerate(rows):
                 row["debias_load"] = c_t6.checkbox("Debias Load", value=row.get("debias_load", True), key=f"ev_debias_{idx}", help="If checked, this load's recent consumption will be subtracted from the site load sensor for MPC forecasting so it is not double-counted.")
 
         elif row["load_type"] == "hot_water":
+            hw_types = list(HOT_WATER_TYPES)
+            c_hw1, c_hw2 = st.columns(2)
+            row["hot_water_type"] = c_hw1.selectbox(
+                "Hot Water System Type",
+                options=hw_types,
+                index=hw_types.index(row["hot_water_type"]) if row.get("hot_water_type") in hw_types else hw_types.index(DEFAULT_HOT_WATER_TYPE),
+                key=f"hw_type_{idx}",
+                format_func=HOT_WATER_TYPES.get,
+                help=(
+                    "Changes how the tank temperature is forecast. Conventional electric and heat pump tanks only cool down unless they're heating. "
+                    "Solar tanks also heat up on their own, at the times of day they have in the past. Heat pumps add more heat than the electricity they use."
+                ),
+            )
+            if row["hot_water_type"] == "heat_pump":
+                row["heat_pump_cop"] = c_hw2.number_input(
+                    "Heat Pump COP", min_value=1.0, max_value=8.0, step=0.1,
+                    value=min(max(float(row.get("heat_pump_cop") or DEFAULT_HEAT_PUMP_COP), 1.0), 8.0), key=f"hw_cop_{idx}",
+                    help="Heat added to the tank for each kWh of electricity used, usually 3 to 4.5. Check the heat pump's datasheet.",
+                )
             c1, c2 = st.columns(2)
             row["temp_min"] = c1.text_input("Min Tank Temp (C)", value=str(row.get("temp_min", "0.0")), key=f"hw_tmin_{idx}")
             row["temp_max"] = c2.text_input("Max Tank Temp (C)", value=str(row.get("temp_max", "0.0")), key=f"hw_tmax_{idx}")
@@ -190,9 +210,11 @@ for idx, row in enumerate(rows):
             row["level_entity_id"] = c3.text_input("Tank Temperature Entity ID (C)", value=row.get("level_entity_id", ""), key=f"hw_lvl_{idx}")
             row["volume_l"] = c4.text_input("Tank Volume (L)", value=str(row.get("volume_l", "0.0")), key=f"hw_vol_{idx}")
             c5, c6, c7 = st.columns([1, 1, 0.4])
-            row["max_charge_power_kw"] = c5.text_input("Rated Power (kW)", value=str(row.get("max_charge_power_kw", "0.0")), key=f"hw_hp_{idx}")
+            row["max_charge_power_kw"] = c5.text_input("Rated Power (kW)", value=str(row.get("max_charge_power_kw", "0.0")), key=f"hw_hp_{idx}", help="Electricity used while heating, always in kW. For a heat pump this is the electrical input, not the heat output. For solar it's the booster element. 3.6 kW is used if this is 0.")
             row["power_entity_id"] = c6.text_input("Heater Power Entity ID", value=row.get("power_entity_id", ""), key=f"hw_hpent_{idx}")
-            row["hw_power_unit_scale"] = c7.selectbox("Unit", options=["kW", "W"], index=0 if row.get("hw_power_unit_scale") == "kW" else 1, key=f"hw_unit_{idx}")
+            row["hw_power_unit_scale"] = c7.selectbox("Unit", options=["kW", "W"], index=1 if row.get("hw_power_unit_scale") == "W" else 0, key=f"hw_unit_{idx}", help="Unit of the Heater Power Entity.")
+            if row["hot_water_type"] == "solar" and not row["power_entity_id"]:
+                st.warning("Without a Heater Power Entity ID, heat from the electric booster can't be told apart from solar heat, so the forecast will overestimate solar.")
             row["reward_cents_per_kwh"] = st.text_input("Charge Reward (c/kWh)", value=str(row.get("reward_cents_per_kwh", "0.0")), key=f"hw_rew_{idx}")
 
         elif row["load_type"] == "timed":

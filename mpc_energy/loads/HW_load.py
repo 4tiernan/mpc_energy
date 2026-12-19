@@ -7,10 +7,25 @@ import datetime
 import time
 import data_helpers
 from collections import defaultdict
+
+HOT_WATER_TYPES = {
+    "electric": "Conventional Electric",
+    "heat_pump": "Heat Pump",
+    "solar": "Solar with Electric Booster",
+}
+DEFAULT_HOT_WATER_TYPE = "electric"
+DEFAULT_HEAT_PUMP_COP = 3.0
+DEFAULT_MAX_POWER_KW = 3.6
+
 class HWLoad(OptionalLoad):
     """
     Specialized load for Hot Water systems.
     Converts temperature and volume into energy (kWh) and percentage level.
+
+    The type of system changes the forecast:
+    - electric: the tank only cools on its own, and 1 kWh of electricity adds 1 kWh of heat.
+    - heat_pump: the tank only cools on its own, and 1 kWh of electricity adds COP kWh of heat.
+    - solar: the collectors also heat the tank at the times of day they have in the past. The booster is the same as electric.
     """
     def __init__(
         self,
@@ -25,6 +40,9 @@ class HWLoad(OptionalLoad):
         max_charge_power_entity_id: str = "",
         level_entity_id: str = "",
         hw_power_unit_scale: str = "kW",
+        max_charge_power_kw: float = 0.0,
+        hot_water_type: str = DEFAULT_HOT_WATER_TYPE,
+        heat_pump_cop: float = DEFAULT_HEAT_PUMP_COP,
     ):
         super().__init__(name, load_type, reward_cents_per_kwh, debias_load)
         self.reward_dollars_per_kwh = self.reward_cents_per_kwh / 100.0
@@ -37,6 +55,15 @@ class HWLoad(OptionalLoad):
         self.hw_power_unit_scale = hw_power_unit_scale
         self.power_scale_factor = 0.001 if self.hw_power_unit_scale == "W" else 1.0
 
+        self.max_charge_power_kw = float(max_charge_power_kw)
+        if hot_water_type not in HOT_WATER_TYPES:
+            logger.warning(f"Unknown hot water type '{hot_water_type}' for '{name}'. Using '{DEFAULT_HOT_WATER_TYPE}'.")
+            hot_water_type = DEFAULT_HOT_WATER_TYPE
+        self.hot_water_type = hot_water_type
+        self.heat_pump_cop = float(heat_pump_cop) if float(heat_pump_cop) > 0 else DEFAULT_HEAT_PUMP_COP
+        self.cop = self.heat_pump_cop if hot_water_type == "heat_pump" else 1.0 # Heat into the tank per kWh of electricity
+        self.level_delta_keep_gains = hot_water_type == "solar" # Only solar heats the tank without using electricity
+
         # Internal state
         self.current_power_kw = 0.0
         self.max_charge_power_limit = 0.0
@@ -48,7 +75,7 @@ class HWLoad(OptionalLoad):
         # Forecast cache
         self.load_avg_days = 3
 
-        logger.debug(f"Initialized HWLoad '{self.name}' with scale={self.hw_power_unit_scale}, volume={self.volume_l}L, temp_min={self.temp_min}°C, temp_max={self.temp_max}°C, power_entity_id='{self.power_entity_id}', max_charge_power_entity_id='{self.max_charge_power_entity_id}', level_entity_id='{self.level_entity_id}'")
+        logger.debug(f"Initialized HWLoad '{self.name}' with type={self.hot_water_type}, cop={self.cop}, rated_power={self.max_charge_power_kw}kW, scale={self.hw_power_unit_scale}, volume={self.volume_l}L, temp_min={self.temp_min}°C, temp_max={self.temp_max}°C, power_entity_id='{self.power_entity_id}', max_charge_power_entity_id='{self.max_charge_power_entity_id}', level_entity_id='{self.level_entity_id}'")
 
     def update_data(self) -> None:
         ha = self.ha
@@ -63,7 +90,7 @@ class HWLoad(OptionalLoad):
 
         # Update basic power and plugged-in status
         self.current_power_kw = get_val(self.power_entity_id, 0.0)
-        self.max_charge_power_limit = get_val(self.max_charge_power_entity_id, 3.6)
+        self.max_charge_power_limit = self.max_charge_power_kw or get_val(self.max_charge_power_entity_id, DEFAULT_MAX_POWER_KW)
 
         # Thermal to Energy Conversion
         raw_temp = ha.get_numeric_state(self.level_entity_id) if self.level_entity_id else 0.0
@@ -88,6 +115,32 @@ class HWLoad(OptionalLoad):
                     b.avg_state *= self.power_scale_factor
         return binned
 
+    def _power_looks_valid(self, power_kw: np.ndarray) -> bool:
+        """Whether the heater's power history is in a believable range, as the wrong unit puts it out by 1000 times."""
+        return len(power_kw) > 0 and 0.1 <= float(np.max(power_kw)) <= 50.0
+
+    def _charging_threshold_kw(self, power_kw: np.ndarray) -> float:
+        # Relative to the highest power, so it still works if the wrong unit is selected
+        return 0.1 * float(np.max(power_kw)) if len(power_kw) else 0.0
+
+    def _level_gain_per_kwh(self, power_kw: np.ndarray) -> float | None:
+        """
+        °C gained per kWh of electricity. Heating usually starts straight after hot water is used, so ignoring the heating
+        periods would leave gaps in the profile right when usage is highest, overestimating it.
+        """
+        if self.volume_l <= 0:
+            return None
+        if self.hot_water_type == "solar" and len(power_kw) and float(np.max(power_kw)) < 0.1:
+            # Normal in sunny weather, unlike the other types which have to heat
+            logger.info(f"The booster for hot water load '{self.name}' hasn't run in its history. If it has, check its power unit (currently {self.hw_power_unit_scale}).")
+        elif not self._power_looks_valid(power_kw):
+            logger.warning(
+                f"Hot water load '{self.name}' had a highest power of {float(np.max(power_kw)) if len(power_kw) else 0.0:.4f} kW in its history, so its power "
+                f"can't be used to improve the heat loss forecast. Check the Heater Power Entity ID and its unit (currently {self.hw_power_unit_scale})."
+            )
+            return None
+        return self.cop * 3600.0 / (self.volume_l * 4.186)
+
     def build_cvxpy(self, mpc):
         n = mpc.N_5min
         dt = mpc.dt_5min
@@ -104,26 +157,35 @@ class HWLoad(OptionalLoad):
         self.soc_init_param.value = 0.0 # Will be updated with actual initial charge before optimization, but must be initialized to a valid value to avoid cvxpy errors.
         self.capacity_param = cp.Parameter(nonneg=True, name=f"{self.name}_capacity")
         self.capacity_param.value = max(self.capacity_kwh, 0.001)
-        self.draw_forecast_param = cp.Parameter(n, name=f"{self.name}_draw_forecast") # Allow negative values for solar gains
+        # Usage and losses, and solar gains. Separate nonnegative parameters keep the problem DPP, so it isn't recompiled every run.
+        self.draw_forecast_param = cp.Parameter(n, nonneg=True, name=f"{self.name}_draw_forecast")
         self.draw_forecast_param.value = np.zeros(n)
+        self.solar_gain_param = cp.Parameter(n, nonneg=True, name=f"{self.name}_solar_gain")
+        self.solar_gain_param.value = np.zeros(n)
+        # Solar gains the tank has no room for. Without it, solar gains into a full tank would be infeasible.
+        self.solar_spill = cp.Variable(n, nonneg=True, name=f"{self.name}_solar_spill")
         self.p_max_limit_param = cp.Parameter(nonneg=True, name=f"{self.name}_p_max_limit")
         self.p_max_limit_param.value = 0.0
 
         constraints = [
             self.hw_energy[0] == self.soc_init_param,
-            self.hw_energy[1:] == self.hw_energy[:-1] + (self.p_hw * dt) - (self.draw_forecast_param * dt) + (self.shortfall * dt),
+            self.hw_energy[1:] == self.hw_energy[:-1] + (self.p_hw * self.cop * dt) + (self.solar_gain_param - self.solar_spill) * dt
+                                  - (self.draw_forecast_param * dt) + (self.shortfall * dt),
             self.hw_energy >= -0.001, # Small epsilon to prevent precision-based infeasibility
             self.hw_energy <= self.capacity_param + 0.001,
             self.p_hw <= self.p_max_limit_param,
-            # Allow shortfall to only cover positive draws (usage). Gains (solar) can't have shortfall.
-            self.shortfall <= cp.maximum(0, self.draw_forecast_param)
+            # Shortfall can only cover usage, and only solar gains can be spilled (not heat from the heater)
+            self.shortfall <= self.draw_forecast_param,
+            self.solar_spill <= self.solar_gain_param,
         ]
         
         # Maintenance reward: Tiny incentive to keep the tank full
         # User reward: Incentivize heating when prices are low or solar is excess
         # Shortfall penalty: High cost ensures shortfall is only used to prevent infeasibility.
+        # Spill penalty: Cancels the reward for heating that only displaces free solar heat.
         objective_term = -cp.multiply(self.reward_dollars_per_kwh, self.p_hw) * dt \
-                        +cp.multiply(self.shortfall, 10.0)*dt # High Penalty for shortfall
+                        +cp.multiply(self.shortfall, 10.0)*dt \
+                        +cp.multiply(self.solar_spill, max(self.reward_dollars_per_kwh, 0.0) + 0.001)*dt
 
         return constraints, objective_term, self.p_hw
 
@@ -134,6 +196,7 @@ class HWLoad(OptionalLoad):
         self.capacity_param.value = max(float(self.capacity_kwh), 0.001)
         self.p_max_limit_param.value = 0.0
         self.draw_forecast_param.value = np.zeros(n)
+        self.solar_gain_param.value = np.zeros(n)
 
     def update_mpc_values(self, mpc, time_index):
         self.update_data()
@@ -141,9 +204,9 @@ class HWLoad(OptionalLoad):
         
         self.soc_init_param.value = float(self.current_charge_kwh)
         self.capacity_param.value = float(self.capacity_kwh)
-        self.p_max_limit_param.value = float(self.max_charge_power_limit or 3.6)
+        self.p_max_limit_param.value = float(self.max_charge_power_limit or DEFAULT_MAX_POWER_KW)
         
-        # Model thermal draw (usage + losses) based on historical temperature deltas
+        # Model thermal draw (usage + losses, less any solar gains) based on historical temperature deltas
         hot_water_delta_forecast = self.forecast_level_delta(time_index)
 
         # Convert temperature delta (°C per 5-min bin) to Power (kW)
@@ -152,7 +215,8 @@ class HWLoad(OptionalLoad):
         # Sign is flipped because hot_water_delta_forecast is + for heating, but draw_forecast is + for cooling.
         draw_forecast = -hot_water_delta_forecast * (self.volume_l * 4.186) / 300.0
         
-        self.draw_forecast_param.value = draw_forecast
+        self.draw_forecast_param.value = np.maximum(draw_forecast, 0.0)
+        self.solar_gain_param.value = np.maximum(-draw_forecast, 0.0) # Always zero unless it's a solar system
 
     def get_results(self, dt):
         p_hw = self.p_hw.value
@@ -189,7 +253,10 @@ class HWLoad(OptionalLoad):
             power_entity_id=str(item.get("power_entity_id", "")),
             max_charge_power_entity_id=str(item.get("max_charge_power_entity_id", "")),
             level_entity_id=str(item.get("level_entity_id", "")),
-            hw_power_unit_scale=str(item.get("hw_power_unit_scale", "kW"))
+            hw_power_unit_scale=str(item.get("hw_power_unit_scale", "kW")),
+            max_charge_power_kw=float(item.get("max_charge_power_kw", 0.0) or 0.0),
+            hot_water_type=str(item.get("hot_water_type") or DEFAULT_HOT_WATER_TYPE),
+            heat_pump_cop=float(item.get("heat_pump_cop", DEFAULT_HEAT_PUMP_COP) or DEFAULT_HEAT_PUMP_COP),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -204,5 +271,8 @@ class HWLoad(OptionalLoad):
             "power_entity_id": self.power_entity_id,
             "max_charge_power_entity_id": self.max_charge_power_entity_id,
             "level_entity_id": self.level_entity_id,
-            "hw_power_unit_scale": self.hw_power_unit_scale
+            "hw_power_unit_scale": self.hw_power_unit_scale,
+            "max_charge_power_kw": self.max_charge_power_kw,
+            "hot_water_type": self.hot_water_type,
+            "heat_pump_cop": self.heat_pump_cop,
         }

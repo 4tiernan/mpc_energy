@@ -9,7 +9,7 @@ import const
 from ha_api import HomeAssistantAPI
 from loads.optional_loads import load_optional_load_instances
 from plants.load_history import DAY_NAMES, DayLoad, LoadHistory, build_load_profiles
-from plants.plant_manager import GetPlant
+from plants.plant_manager import load_plant_config
 from web_dashboard.common import render_sidebar
 
 st.set_page_config(page_title="Load Energy", layout="wide", initial_sidebar_state="collapsed")
@@ -19,21 +19,22 @@ st.title("📈 Load Energy")
 
 LEGEND = dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
 
-# Keep the load history between reruns so only new days are fetched
+# Keep the load history between reruns so only new days are fetched. The load entity and units come straight from the
+# plant config: creating a plant would run its startup update, which fetches the load history itself.
 if "load_energy_history" not in st.session_state:
+    plant_config = load_plant_config()
+    if not plant_config.get("load_power_entity_id"):
+        st.error("Plant not configured. Please go to Plant Configuration first.")
+        st.stop()
     with st.spinner("Connecting to Home Assistant..."):
         ha = HomeAssistantAPI(base_url=const.HA_API_URL, token=const.HA_TOKEN)
         opt_loads = load_optional_load_instances(ha, ha.local_tz, None)
-        plant = GetPlant(ha, opt_loads)
-    if not plant:
-        st.error("Plant not configured. Please go to Plant Configuration first.")
-        st.stop()
     st.session_state.load_energy_history = LoadHistory(
         ha=ha,
-        load_power_entity_id=plant.load_power_entity_id,
+        load_power_entity_id=plant_config["load_power_entity_id"],
         local_tz=ha.local_tz,
         optional_loads=opt_loads,
-        power_scale_factor=plant.power_scale_factor,
+        power_scale_factor=0.001 if plant_config.get("power_unit_scale", "kW") == "W" else 1.0, # Same as BasePlant
     )
     st.session_state.load_energy_tz = ha.local_tz
 history: LoadHistory = st.session_state.load_energy_history

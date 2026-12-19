@@ -69,6 +69,29 @@ def get_segment_width(start_x: Any, end_x: Any) -> float:
 
 
 
+DAYS_TO_SHOW_OPTIONS = [1, 2, 3, 7]
+DEFAULT_DAYS_TO_SHOW = 3
+
+def trim_output_to_hours(output: dict[str, Any], hours: float, step_minutes: int = 5) -> dict[str, Any]:
+    """Return a copy of the MPC output with every per-timestep list cut to the first `hours` of the plan.
+
+    Lists are N long (one per timestep) or N+1 (SOC style, with an end value); both keep their extra end value.
+    Trimming the data rather than zooming lets the y-axes scale to what's shown and keeps the plot fast.
+    """
+    n = len(output.get("time_index", []))
+    keep = min(n, int(hours * 60 // step_minutes))
+    if keep >= n:
+        return output
+
+    def trim(value: Any) -> Any:
+        if isinstance(value, list) and len(value) in (n, n + 1):
+            return value[:keep + (len(value) - n)]
+        if isinstance(value, dict):
+            return {k: trim(v) for k, v in value.items()}
+        return value
+
+    return {key: trim(value) for key, value in output.items()}
+
 def round_to_nearest_5min(dt: datetime.datetime) -> datetime.datetime:
     """Round a datetime down to the nearest 5-minute slot."""
     seconds = dt.minute * 60 + dt.second
@@ -154,12 +177,23 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
     col6.write(f"<span style='font-size: 0.9em'><b>Operating Mode</b></span><br><span style='font-size: 0.9em'>{str(operating_mode)}</span>", unsafe_allow_html=True)
     col7.write(f"<span style='font-size: 0.9em'><b>Override Remaining</b></span><br><span style='font-size: 0.9em'>{'Active: ' + str(round(override_remaining/60, 1)) + ' min' if manual_override and override_remaining > 0 else 'Not active'}</span>", unsafe_allow_html=True)
 
-    show_mode_shading = st.toggle(
+    toggle_col, days_col = st.columns([1, 2])
+    show_mode_shading = toggle_col.toggle(
         "Show control mode shading",
         value=True,
         key="show_control_mode_shading", # Keyed so the choice persists across auto-refreshes
         help="Shade the background of the plot with the planned control mode for each part of the MPC plan.",
     )
+    days_to_show = days_col.segmented_control(
+        "Days to show",
+        options=DAYS_TO_SHOW_OPTIONS,
+        format_func=lambda d: f"{d} day" if d == 1 else f"{d} days",
+        default=DEFAULT_DAYS_TO_SHOW,
+        key="mpc_plot_days_to_show", # Keyed so the choice persists across auto-refreshes
+        label_visibility="collapsed",
+        help="How much of the MPC plan to plot. The plan always covers the full horizon.",
+    ) or DEFAULT_DAYS_TO_SHOW # None if the selected option is clicked again
+    output = trim_output_to_hours(output, days_to_show * 24)
 
     # -------------------------------
     # Extract limits safely

@@ -170,8 +170,9 @@ class EVLoad(OptionalLoad):
         return changed
 
     def build_cvxpy(self, mpc):
-        self.ev_charge_48hr_reward = np.zeros(int(mpc.N_5min), dtype=float)
-        self.ev_charge_48hr_reward[:int(mpc.steps_per_hr*48)] = self.reward_cents_per_kwh / 100.0 # Only reward EV charging in the first 48 hrs to avoid charging near the end of the forecast horizon.
+        self.ev_charge_reward = np.zeros(int(mpc.N_5min), dtype=float)
+        reward_steps = max(int(mpc.N_5min) - int(mpc.steps_per_hr*24), 0) # Only reward EV charging up to 1 day before the end of the horizon (6 days for 7), to avoid charging near the end of the forecast horizon.
+        self.ev_charge_reward[:reward_steps] = self.reward_cents_per_kwh / 100.0
 
         divisor = max(int(mpc.N_5min) * mpc.dt_5min * (self.capacity_kwh), 1.0)
         self.charge_maintain_reward = 0.20 / divisor # The numerator is the total reward we want to provide for maintaining charge over the entire forecast horizon
@@ -212,7 +213,7 @@ class EVLoad(OptionalLoad):
         ]
 
         objective_term = (
-            - cp.sum(cp.multiply(self.ev_charge_48hr_reward, self.p_ev)) * mpc.dt_5min
+            - cp.sum(cp.multiply(self.ev_charge_reward, self.p_ev)) * mpc.dt_5min
             - cp.sum(cp.multiply(self.charge_maintain_reward, self.ev_soc[0:-1])) * mpc.dt_5min
             + cp.sum(self.unachievable_kwh) * 10000.0  # Penalty for missing user targets
             + cp.sum(self.p_min_shortfall) * mpc.dt_5min * 100.0 # Penalty for not following a manual override

@@ -152,6 +152,32 @@ solcast_forecast_today_entity_id = get_entity_id("solcast_forecast_today_entity_
 solcast_forecast_tomorrow_entity_id = get_entity_id("solcast_forecast_tomorrow_entity_id")
 solcast_forecast_day_3_entity_id = get_entity_id("solcast_forecast_day_3_entity_id")
 solcast_forecast_day_4_entity_id = get_entity_id("solcast_forecast_day_4_entity_id")
+
+# Days 5-7 start empty. If still empty at startup, main.py works them out from the day 4 entity, checks them in
+# Home Assistant and only then saves them here (see check_solcast_day_entities).
+solcast_forecast_day_5_entity_id = get_entity_id("solcast_forecast_day_5_entity_id", "") or None
+solcast_forecast_day_6_entity_id = get_entity_id("solcast_forecast_day_6_entity_id", "") or None
+solcast_forecast_day_7_entity_id = get_entity_id("solcast_forecast_day_7_entity_id", "") or None
+
+def derive_solcast_day_entity_id(day: int) -> str | None:
+    """Work out a Solcast day entity from the day 4 entity by swapping the day number (e.g. ..._day_4 -> ..._day_5)."""
+    day_4 = solcast_forecast_day_4_entity_id or ""
+    if "day_4" not in day_4:
+        return None
+    head, _, tail = day_4.rpartition("day_4")
+    return f"{head}day_{day}{tail}"
+
+def solcast_forecast_day_entity_ids() -> list[str | None]:
+    """Solcast forecast entities in day order: today, tomorrow, then days 3 to 7."""
+    return [
+        solcast_forecast_today_entity_id,
+        solcast_forecast_tomorrow_entity_id,
+        solcast_forecast_day_3_entity_id,
+        solcast_forecast_day_4_entity_id,
+        solcast_forecast_day_5_entity_id,
+        solcast_forecast_day_6_entity_id,
+        solcast_forecast_day_7_entity_id,
+    ]
 solcast_solar_kwh_remaining_today_entity_id = get_entity_id("solcast_solar_kwh_remaining_today_entity_id")
 solcast_solar_power_this_hour_entity_id = get_entity_id("solcast_solar_power_this_hour_entity_id")
 

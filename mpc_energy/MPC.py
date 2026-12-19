@@ -67,7 +67,7 @@ class MPC:
         self.update_limits()    # Update fixed limits (some are required for config)
 
         # ---------- Config ----------
-        self.forecast_hrs = 72
+        self.forecast_hrs = const.MPC_HORIZON_HOURS
         self.steps_per_price = 30 // 5  # = 6
         self.steps_per_hr = 60 // 5
 
@@ -135,17 +135,14 @@ class MPC:
         self.build_optimisation_template()
 
     def update_forecast_horizon(self) -> None:
-        """
-        Set the MPC horizon to finish at 06:00 on the next-next-next morning
-        in local time (i.e., the third upcoming 06:00 boundary).
-        """
+        """Set the MPC horizon to run const.MPC_HORIZON_HOURS from the current 5 minute slot."""
         
         now = datetime.now(self.local_tz).replace(second=0, microsecond=0)
 
         sim_start = data_helpers.round_minutes(value=now, nearest_minute=5) # Round the sim start time to the nearest 5 minutes to ensure the time steps align with the forecast data
         #morning_cutoff = sim_start.replace(hour=6, minute=0)
         #horizon_end = morning_cutoff + timedelta(days=3)  # 3 mornings from now
-        horizon_end = sim_start + timedelta(hours=72) # Default to 72 hours from now
+        horizon_end = sim_start + timedelta(hours=const.MPC_HORIZON_HOURS)
 
         horizon_seconds = max((horizon_end - sim_start).total_seconds(), 300)
         self.sim_start = sim_start

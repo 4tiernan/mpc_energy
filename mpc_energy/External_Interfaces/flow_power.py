@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from External_Interfaces.amber_api import PriceForecast, price_data
 from mpc_logger import logger
 import math
+import const
 import data_helpers
 from collections import defaultdict
 from exceptions import FlowPowerError
@@ -192,10 +193,10 @@ class FlowPowerInterface:
             else:
                 global_avg = sum(profile.values()) / len(profile)
 
-            # 2. Initialize a 72h grid (30-min steps) with the profile values.
+            # 2. Initialize a grid over the MPC horizon (30-min steps) with the profile values.
             horizon_start = now - timedelta(minutes=now.minute % 30)
             projected_points = {}
-            for i in range(145): # 72 hours at 30 min intervals
+            for i in range(const.MPC_HORIZON_HOURS * 2 + 1): # Horizon at 30 min intervals
                 ts = horizon_start + timedelta(minutes=i * 30)
                 if ts + timedelta(minutes=30) < now: continue
                 
@@ -292,7 +293,7 @@ class FlowPowerInterface:
             forecast_end = forecast_start + timedelta(minutes=required_30min_periods * 30)
             forecast_day_start = forecast_start.replace(hour=0, minute=0, second=0, microsecond=0)
             projected = []
-            for day_offset in range(4):
+            for day_offset in range((forecast_end.date() - forecast_day_start.date()).days + 1):
                 day = forecast_day_start + timedelta(days=day_offset)
                 for start_time, duration, price in source_intervals:
                     start = day.replace(

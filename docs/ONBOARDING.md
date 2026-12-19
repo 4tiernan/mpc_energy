@@ -30,6 +30,11 @@ Click the 'Generate a new Token' button, give it a name and take note of the API
 ##### You will need to enable the following entities in the Solcast Integration:
 * Forecast Day 3
 * Forecast Day 4
+* Forecast Day 5
+* Forecast Day 6
+* Forecast Day 7
+
+If the Day 5, 6 and 7 entities are left empty on the Solar Forecast Configuration page, MPC Energy works them out by changing the day number in your Day 4 entity, and fills them in on that page once it has checked them in Home Assistant. It won't start until it can read all three.
 
 #### Flow-Power-HA Integration (HACS)(If using flow power):
 * Follow Instructions Provided [here](https://github.com/bolagnaise/Flow-Power-HA).

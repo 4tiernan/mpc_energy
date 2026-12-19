@@ -527,20 +527,21 @@ class BasePlant(ABC):
         interpolation_steps = 30 // self.time_step_minutes
 
         # Solar Forecast
-        # Get solar forecast list from HA
-        today = self.ha.get_state(config_manager.solcast_forecast_today_entity_id)["attributes"]["detailedForecast"]
-        tomorrow = self.ha.get_state(config_manager.solcast_forecast_tomorrow_entity_id)["attributes"]["detailedForecast"]
+        # Get the Solcast day entities that cover the horizon (today, tomorrow, day 3 ... day 7)
+        if forecast_start_time is not None and forecast_end_time is not None:
+            horizon_start_date = forecast_start_time.date()
+            horizon_end_date = forecast_end_time.date()
+        else:
+            horizon_start = datetime.datetime.now(self.ha.local_tz)
+            horizon_start_date = horizon_start.date()
+            horizon_end_date = (horizon_start + datetime.timedelta(hours=forecast_hours)).date()
+        days_needed = (horizon_end_date - horizon_start_date).days + 1
+        day_entities = config_manager.solcast_forecast_day_entity_ids()[:max(2, days_needed)]
 
-        forecast = today + tomorrow # Combine
+        forecast = []
+        for entity_id in day_entities:
+            forecast = forecast + self.ha.get_state(entity_id)["attributes"]["detailedForecast"]
 
-        if(forecast_hours > 24):
-            day_3_forecast = self.ha.get_state(config_manager.solcast_forecast_day_3_entity_id)["attributes"]["detailedForecast"]
-            forecast = forecast + day_3_forecast # Add day 3's forecast to the list if requesting more than 24 hrs of forecast
-        
-        if(forecast_hours > 48):
-            day_4_forecast = self.ha.get_state(config_manager.solcast_forecast_day_4_entity_id)["attributes"]["detailedForecast"]
-            forecast = forecast + day_4_forecast # Add day 4's forecast to the list if requesting more than 48 hrs of forecast
-        
         df = pd.DataFrame(forecast) # Convert to DataFrame for easy time handling
         
         df["period_start"] = pd.to_datetime(df["period_start"]) # Parse timestamps (Solcast provides timezone-aware ISO strings)
@@ -572,7 +573,15 @@ class BasePlant(ABC):
             return np.zeros(N_5min)
 
         if len(solar_30min) < N_30min:
-            logger.warning(f"Solcast forecast shorter than requested horizon. Requested 30 min bins={N_30min}, received={len(solar_30min)}. Extending with last known value.")
+            # Solcast stops at the end of day 7, so the end of a 7 day horizon is filled by repeating the day before.
+            bins_per_day = 24 * 2
+            missing = N_30min - len(solar_30min)
+            if missing > bins_per_day:
+                logger.warning(f"Solcast forecast much shorter than requested horizon. Requested 30 min bins={N_30min}, received={len(solar_30min)}. Repeating the previous day's forecast to fill the gap.")
+            solar_30min = list(solar_30min)
+            for i in range(len(solar_30min), N_30min):
+                solar_30min.append(solar_30min[i - bins_per_day] if i >= bins_per_day else solar_30min[-1])
+            solar_30min = np.asarray(solar_30min, dtype=float)
 
         solar_30min_x = np.arange(0, len(solar_30min) * interpolation_steps, interpolation_steps)
         solar_5min = np.interp(np.arange(N_5min), solar_30min_x, solar_30min)

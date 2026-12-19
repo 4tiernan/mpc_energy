@@ -15,6 +15,10 @@ MQTT_PORT = 1883
 
 
 # ---------- MPC tuning ----------
+MPC_HORIZON_HOURS = 7*24            # How far ahead the MPC plans. Solcast only covers today + 6 days, so the end of the
+                                    # last day is filled by repeating the day before (see forecast_solar_power).
+SOLCAST_FORECAST_DAYS = 7           # Solcast day entities used: today, tomorrow and days 3 to 7
+
 # Tolerance (kW) when comparing power values from the MPC plan. Plan values are rounded to 2 dp, so this only
 # needs to absorb rounding/solver noise (~0.01-0.02 kW). Keep it well below typical house load: if it exceeds the
 # load, "battery idle, grid supplies load" becomes indistinguishable from "battery supplies load".

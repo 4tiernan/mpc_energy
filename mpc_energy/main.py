@@ -9,7 +9,7 @@ import time
 import datetime
 import traceback
 import const
-from exceptions import MPCEnergyError
+from exceptions import MPCEnergyError, HAAPIError
 import loads.optional_loads
 import config_manager
 import json
@@ -207,6 +207,59 @@ def FailSafe(e: Exception) -> None:
         time.sleep(1)    
         
 
+def check_solcast_day_entities(ha) -> None:
+    """Check the Solcast day 5-7 entities can be read, and stop if they can't.
+
+    An entity entered on the Solar Forecast Configuration page is checked as is. An empty one is worked out from the
+    day 4 entity by changing the day number, checked, and only saved to the config (so it shows on the page) once it
+    passes. The 7 day MPC horizon needs all three. If Home Assistant can't be reached, raise so startup retries instead.
+    """
+    day_4 = config_manager.solcast_forecast_day_4_entity_id
+    problems = []
+    tested_good = {}
+    for day in (5, 6, 7):
+        key = f"solcast_forecast_day_{day}_entity_id"
+        configured = getattr(config_manager, key)
+        entity_id = configured or config_manager.derive_solcast_day_entity_id(day)
+        if entity_id is None:
+            problems.append(f"Day {day}: not set, and couldn't be worked out because the Day 4 entity '{day_4}' doesn't contain 'day_4'")
+            continue
+        source = "entered on the Solar Forecast Configuration page" if configured else "worked out from the Day 4 entity"
+        try:
+            state = ha.get_state(entity_id)
+        except Exception as e:
+            if not ha.check_api_running():
+                raise HAAPIError(f"Home Assistant API is not reachable, couldn't check the Solcast Day {day} entity '{entity_id}'.") from e
+            problems.append(f"Day {day}: '{entity_id}' ({source}) was not found in Home Assistant")
+            continue
+        if not isinstance(state, dict) or "detailedForecast" not in (state.get("attributes") or {}):
+            problems.append(f"Day {day}: '{entity_id}' ({source}) has no 'detailedForecast' attribute")
+            continue
+        if not configured:
+            tested_good[key] = entity_id
+
+    if tested_good:
+        # Save the entities that passed so they show on the Solar Forecast Configuration page
+        config_manager.save_local_config(tested_good)
+        for key, entity_id in tested_good.items():
+            setattr(config_manager, key, entity_id)
+        logger.info(f"Found and saved the Solcast forecast entities: {', '.join(tested_good.values())}")
+
+    if not problems:
+        return
+
+    logger.error(
+        "MPC Energy plans 7 days ahead and needs the Solcast Forecast Day 5, 6 and 7 entities, but couldn't read them:\n  - "
+        + "\n  - ".join(problems)
+        + "\nTo fix this: in Home Assistant go to Settings > Devices & Services > Solcast PV Forecast, open the entities list, "
+        "enable 'Forecast Day 5', 'Forecast Day 6' and 'Forecast Day 7' (they're disabled by default) and wait a minute for them to update. "
+        "Then on the 'Solar Forecast Configuration' page either enter the Day 5, 6 and 7 entities, or leave them empty to have them "
+        f"worked out from your Day 4 entity ('{day_4}'), and restart MPC Energy."
+    )
+    while True:
+        handle_restart()
+        time.sleep(1)
+
 while(started == False):
     try:
         from MPC import MPC
@@ -225,6 +278,8 @@ while(started == False):
             base_url=const.HA_API_URL,
             token=const.HA_TOKEN,
         )
+
+        check_solcast_day_entities(ha)
 
         opt_loads = loads.optional_loads.load_optional_load_instances(ha, ha.local_tz, ha_mqtt)
 

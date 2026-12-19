@@ -3,6 +3,7 @@ import streamlit as st
 import loads.optional_loads as optional_loads
 import loads.EV_chargers.EV_charger as ev_charger
 from loads.HW_load import HOT_WATER_TYPES, DEFAULT_HOT_WATER_TYPE, DEFAULT_HEAT_PUMP_COP
+from loads.load_validation import validate_load
 from web_dashboard.common import render_sidebar
 import config_manager
 
@@ -82,7 +83,7 @@ for idx, row in enumerate(rows):
             key=f"optional_load_type_{idx}",
             format_func=lambda x: "EV" if x == "ev" else x.replace("_", " ").title()
         )
-        row["name"] = col_t2.text_input("Load Name", value=row.get("name", ""), key=f"name_input_{idx}")
+        row["name"] = col_t2.text_input("Load Name *", value=row.get("name", ""), key=f"name_input_{idx}")
         col_t3.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
         if col_t3.button("🗑️", key=f"del_{idx}", help="Delete this load", width='stretch'):
             st.session_state.optional_load_rows.pop(idx)
@@ -91,8 +92,8 @@ for idx, row in enumerate(rows):
 
         if row["load_type"] == "ev":
             c1, c2, c3 = st.columns(3)
-            row["level_entity_id"] = c1.text_input("Battery SOC Entity ID (%)", value=row.get("level_entity_id", ""), key=f"ev_soc_{idx}")
-            row["capacity_kwh"] = c2.text_input("Battery Capacity (kWh)", value=str(row.get("capacity_kwh", "0.0")), key=f"ev_cap_{idx}")
+            row["level_entity_id"] = c1.text_input("Battery SOC Entity ID (%) *", value=row.get("level_entity_id", ""), key=f"ev_soc_{idx}")
+            row["capacity_kwh"] = c2.text_input("Battery Capacity (kWh) *", value=str(row.get("capacity_kwh", "0.0")), key=f"ev_cap_{idx}")
             row["charger_model"] = c3.selectbox(
                 "Charger Model",
                 options=ev_charger.charger_models,
@@ -102,7 +103,7 @@ for idx, row in enumerate(rows):
             c4, c5, c6 = st.columns(3)
             row["min_level_limit"] = c4.text_input("Min Battery SOC (%)", value=str(row.get("min_level_limit", "0.0")), key=f"ev_minlim_{idx}")
             row["optimal_daily_min_soc"] = c5.text_input("Optimal Daily Min SOC (%)", value=str(row.get("optimal_daily_min_soc", "0.0")), key=f"ev_optminlim_{idx}")
-            row["max_level_limit"] = c6.text_input("Max Battery SOC (%)", value=str(row.get("max_level_limit", "100.0")), key=f"ev_maxlim_{idx}")
+            row["max_level_limit"] = c6.text_input("Max Battery SOC (%) *", value=str(row.get("max_level_limit", "100.0")), key=f"ev_maxlim_{idx}")
             row["reward_cents_per_kwh"] = st.text_input("Charge Reward (c/kWh)", value=str(row.get("reward_cents_per_kwh", "0.0")), key=f"ev_rew_{idx}")
 
             c_pf1, c_pf2 = st.columns(2)
@@ -137,15 +138,15 @@ for idx, row in enumerate(rows):
                 st.write("---")
                 st.caption("Tesla API Specific Configuration")
                 c_t1, c_t2, c_t3 = st.columns(3)
-                row["nominal_ac_voltage"] = c_t1.text_input("Nominal AC Voltage (V)", value=str(row.get("nominal_ac_voltage", "230.0")), key=f"ev_t_volt_{idx}")
+                row["nominal_ac_voltage"] = c_t1.text_input("Nominal AC Voltage (V) *", value=str(row.get("nominal_ac_voltage", "230.0")), key=f"ev_t_volt_{idx}")
                 row["min_charge_current"] = c_t2.text_input("Min Charge Current (A)", value=str(row.get("min_charge_current", "6.0")), key=f"ev_t_min_a_{idx}")
-                row["max_charge_current"] = c_t3.text_input("Max Charge Current (A)", value=str(row.get("max_charge_current", "32.0")), key=f"ev_t_max_a_{idx}")
+                row["max_charge_current"] = c_t3.text_input("Max Charge Current (A) *", value=str(row.get("max_charge_current", "32.0")), key=f"ev_t_max_a_{idx}")
                 c_t4, c_t5 = st.columns(2)
-                row["charge_current_entity_id"] = c_t4.text_input("Charge Current Entity ID", value=row.get("charge_current_entity_id", ""), key=f"ev_t_cur_ent_{idx}")
-                row["charge_enable_entity_id"] = c_t5.text_input("Charge Enable Entity ID", value=row.get("charge_enable_entity_id", ""), key=f"ev_t_en_ent_{idx}")
+                row["charge_current_entity_id"] = c_t4.text_input("Charge Current Entity ID *", value=row.get("charge_current_entity_id", ""), key=f"ev_t_cur_ent_{idx}")
+                row["charge_enable_entity_id"] = c_t5.text_input("Charge Enable Entity ID *", value=row.get("charge_enable_entity_id", ""), key=f"ev_t_en_ent_{idx}")
                 c_t6, c_t7 = st.columns(2)
                 row["power_entity_id"] = c_t6.text_input("Charger Power Entity ID (kW)", value=row.get("power_entity_id", ""), key=f"ev_pent_{idx}")
-                row["plugged_in_entity_id"] = c_t7.text_input("EV Plugged In Entity ID", value=row.get("plugged_in_entity_id", ""), key=f"ev_avail_{idx}")
+                row["plugged_in_entity_id"] = c_t7.text_input("EV Plugged In Entity ID *", value=row.get("plugged_in_entity_id", ""), key=f"ev_avail_{idx}")
                 c_t8, c_t9 = st.columns(2)
                 row["three_phase_available_entity_id"] = c_t8.text_input("Three Phase Available Entity ID", value=row.get("three_phase_available_entity_id", ""), key=f"ev_t_3ph_ent_{idx}")
                 row["debias_load"] = c_t9.checkbox("Debias Load", value=row.get("debias_load", True), key=f"ev_debias_{idx}", help="If checked, this load's recent consumption will be subtracted from the site load sensor for MPC forecasting so it is not double-counted.")
@@ -154,18 +155,18 @@ for idx, row in enumerate(rows):
                 st.write("---")
                 st.caption("SigEnergy AC Charger Specific Configuration")
                 c_t1, c_t2, c_t3 = st.columns(3)
-                row["nominal_ac_voltage"] = c_t1.text_input("Nominal AC Voltage (V)", value=str(row.get("nominal_ac_voltage", "230.0")), key=f"ev_t_volt_{idx}")
+                row["nominal_ac_voltage"] = c_t1.text_input("Nominal AC Voltage (V) *", value=str(row.get("nominal_ac_voltage", "230.0")), key=f"ev_t_volt_{idx}")
                 row["min_charge_current"] = c_t2.text_input("Min Charge Current (A)", value=str(row.get("min_charge_current", "6.0")), key=f"ev_t_min_a_{idx}")
-                row["max_charge_current"] = c_t3.text_input("Max Charge Current (A)", value=str(row.get("max_charge_current", "32.0")), key=f"ev_t_max_a_{idx}")
+                row["max_charge_current"] = c_t3.text_input("Max Charge Current (A) *", value=str(row.get("max_charge_current", "32.0")), key=f"ev_t_max_a_{idx}")
                 c_t4, c_t5 = st.columns(2)
-                row["charge_current_entity_id"] = c_t4.text_input("Charge Current Entity ID", value=row.get("charge_current_entity_id", ""), key=f"ev_t_cur_ent_{idx}")
+                row["charge_current_entity_id"] = c_t4.text_input("Charge Current Entity ID *", value=row.get("charge_current_entity_id", ""), key=f"ev_t_cur_ent_{idx}")
                 row["charge_enable_entity_id"] = c_t5.text_input("Charge Enable Switch Entity ID (Fallback)", value=row.get("charge_enable_entity_id", ""), key=f"ev_t_en_ent_{idx}", help="Used for older versions of the Sigenergy integration that control the charger run state via a switch entity.")
                 c_btn1, c_btn2 = st.columns(2)
                 row["charge_start_entity_id"] = c_btn1.text_input("Charge Start Button Entity ID", value=row.get("charge_start_entity_id", ""), key=f"ev_t_start_ent_{idx}", help="Used for newer versions of the Sigenergy integration that start charging via a button entity.")
                 row["charge_stop_entity_id"] = c_btn2.text_input("Charge Stop Button Entity ID", value=row.get("charge_stop_entity_id", ""), key=f"ev_t_stop_ent_{idx}", help="Used for newer versions of the Sigenergy integration that stop charging via a button entity.")
                 c_t6, c_t7 = st.columns(2)
                 row["power_entity_id"] = c_t6.text_input("Charger Power Entity ID (kW)", value=row.get("power_entity_id", ""), key=f"ev_pent_{idx}")
-                row["plugged_in_entity_id"] = c_t7.text_input("Charger State Entity ID", value=row.get("plugged_in_entity_id", ""), key=f"ev_avail_{idx}")
+                row["plugged_in_entity_id"] = c_t7.text_input("Charger State Entity ID *", value=row.get("plugged_in_entity_id", ""), key=f"ev_avail_{idx}")
                 c_t8, c_t9 = st.columns(2)
                 row["three_phase_available"] = c_t8.checkbox("Three Phase Available", value=row.get("three_phase_available", False), key=f"ev_t_3ph_{idx}")
                 row["debias_load"] = c_t9.checkbox("Debias Load", value=row.get("debias_load", False), key=f"ev_debias_{idx}", help="If checked, this load's recent consumption will be subtracted from the site load sensor for MPC forecasting so it is not double-counted.")
@@ -174,10 +175,10 @@ for idx, row in enumerate(rows):
                 st.write("---")
                 st.caption("Generic Binary Charger Specific Configuration")
                 c_t1, c_t2 = st.columns(2)
-                row["nominal_ac_voltage"] = c_t1.text_input("Nominal AC Voltage (V)", value=str(row.get("nominal_ac_voltage", "230.0")), key=f"ev_b_volt_{idx}")
-                row["max_charge_current"] = c_t2.text_input("Rated Current (A)", value=str(row.get("max_charge_current", "32.0")), key=f"ev_b_max_a_{idx}")
+                row["nominal_ac_voltage"] = c_t1.text_input("Nominal AC Voltage (V) *", value=str(row.get("nominal_ac_voltage", "230.0")), key=f"ev_b_volt_{idx}")
+                row["max_charge_current"] = c_t2.text_input("Rated Current (A) *", value=str(row.get("max_charge_current", "32.0")), key=f"ev_b_max_a_{idx}")
                 c_t3, c_t4 = st.columns(2)
-                row["charge_enable_entity_id"] = c_t3.text_input("Switch Entity ID", value=row.get("charge_enable_entity_id", ""), key=f"ev_b_sw_ent_{idx}")
+                row["charge_enable_entity_id"] = c_t3.text_input("Switch Entity ID *", value=row.get("charge_enable_entity_id", ""), key=f"ev_b_sw_ent_{idx}")
                 row["power_entity_id"] = c_t4.text_input("Charger Power Entity ID (kW) [Optional]", value=row.get("power_entity_id", ""), key=f"ev_pent_{idx}")
                 c_t5, c_t6 = st.columns(2)
                 row["plugged_in_entity_id"] = c_t5.text_input("EV Plugged In Entity ID [Optional]", value=row.get("plugged_in_entity_id", ""), key=f"ev_avail_{idx}")
@@ -204,13 +205,13 @@ for idx, row in enumerate(rows):
                     help="Heat added to the tank for each kWh of electricity used, usually 3 to 4.5. Check the heat pump's datasheet.",
                 )
             c1, c2 = st.columns(2)
-            row["temp_min"] = c1.text_input("Min Tank Temp (C)", value=str(row.get("temp_min", "0.0")), key=f"hw_tmin_{idx}")
-            row["temp_max"] = c2.text_input("Max Tank Temp (C)", value=str(row.get("temp_max", "0.0")), key=f"hw_tmax_{idx}")
+            row["temp_min"] = c1.text_input("Min Tank Temp (C) *", value=str(row.get("temp_min", "0.0")), key=f"hw_tmin_{idx}")
+            row["temp_max"] = c2.text_input("Max Tank Temp (C) *", value=str(row.get("temp_max", "0.0")), key=f"hw_tmax_{idx}")
             c3, c4 = st.columns(2)
-            row["level_entity_id"] = c3.text_input("Tank Temperature Entity ID (C)", value=row.get("level_entity_id", ""), key=f"hw_lvl_{idx}")
-            row["volume_l"] = c4.text_input("Tank Volume (L)", value=str(row.get("volume_l", "0.0")), key=f"hw_vol_{idx}")
+            row["level_entity_id"] = c3.text_input("Tank Temperature Entity ID (C) *", value=row.get("level_entity_id", ""), key=f"hw_lvl_{idx}")
+            row["volume_l"] = c4.text_input("Tank Volume (L) *", value=str(row.get("volume_l", "0.0")), key=f"hw_vol_{idx}")
             c5, c6, c7 = st.columns([1, 1, 0.4])
-            row["max_charge_power_kw"] = c5.text_input("Rated Power (kW)", value=str(row.get("max_charge_power_kw", "0.0")), key=f"hw_hp_{idx}", help="Electricity used while heating, always in kW. For a heat pump this is the electrical input, not the heat output. For solar it's the booster element. 3.6 kW is used if this is 0.")
+            row["max_charge_power_kw"] = c5.text_input("Rated Power (kW) *", value=str(row.get("max_charge_power_kw", "0.0")), key=f"hw_hp_{idx}", help="Electricity used while heating, always in kW. For a heat pump this is the electrical input, not the heat output. For solar it's the booster element.")
             row["power_entity_id"] = c6.text_input("Heater Power Entity ID", value=row.get("power_entity_id", ""), key=f"hw_hpent_{idx}")
             row["hw_power_unit_scale"] = c7.selectbox("Unit", options=["kW", "W"], index=1 if row.get("hw_power_unit_scale") == "W" else 0, key=f"hw_unit_{idx}", help="Unit of the Heater Power Entity.")
             if row["hot_water_type"] == "solar" and not row["power_entity_id"]:
@@ -219,15 +220,15 @@ for idx, row in enumerate(rows):
 
         elif row["load_type"] == "timed":
             c1, c2, c3 = st.columns(3)
-            row["power_kw"] = c1.text_input("Device Power (kW)", value=str(row.get("power_kw", "0.0")), key=f"t_pwr_{idx}", help="Rated power draw when the device is running (kW).")
-            row["run_duration_hours"] = c2.text_input("Required Runtime (hrs)", value=str(row.get("run_duration_hours", "0.0")), key=f"t_dur_{idx}", help="Total runtime required to complete a single run (hours).")
+            row["power_kw"] = c1.text_input("Device Power (kW) *", value=str(row.get("power_kw", "0.0")), key=f"t_pwr_{idx}", help="Rated power draw when the device is running (kW).")
+            row["run_duration_hours"] = c2.text_input("Required Runtime (hrs) *", value=str(row.get("run_duration_hours", "0.0")), key=f"t_dur_{idx}", help="Total runtime required to complete a single run (hours).")
             # Show cycle period as days in the UI but store as hours (days * 24)
             try:
                 existing_cycle_hours = float(row.get("cycle_hours", 0.0) or 0.0)
             except Exception:
                 existing_cycle_hours = 0.0
             existing_cycle_days = existing_cycle_hours / 24.0
-            cycle_days = c3.number_input("Cycle Period (days)", min_value=0.0, step=1.0, value=existing_cycle_days, key=f"t_cyc_{idx}", help="The cycle period in days. This is converted to hours (days × 24) when saved.")
+            cycle_days = c3.number_input("Cycle Period (days) *", min_value=0.0, step=1.0, value=existing_cycle_days, key=f"t_cyc_{idx}", help="The cycle period in days. This is converted to hours (days × 24) when saved.")
             row["cycle_hours"] = float(cycle_days) * 24.0
             
             c4, c5 = st.columns(2)
@@ -237,14 +238,22 @@ for idx, row in enumerate(rows):
             row["reward_cents_per_kwh"] = st.text_input("Run Reward (c/kWh)", value=str(row.get("reward_cents_per_kwh", "0.0")), key=f"t_rew_{idx}", help="Incentive (cents per kWh) to prioritise scheduling this run. Increase to make MPC favour it.")
             row["debias_load"] = st.checkbox("Debias Load", value=row.get("debias_load", False), key=f"t_deb_{idx}", help="If checked, this load's measured consumption will be removed from the site power sensor when building the load forecast so MPC doesn't double-count it.")
 
+        problems = validate_load(row)
+        if problems:
+            st.warning("**Needed before this load can be saved:**\n" + "\n".join(f"- {p}" for p in problems))
+
 st.divider()
+st.caption("Fields marked * are required.")
 if st.button("💾 Save All Optional Loads", type="primary", width='stretch'):
     # Validation: Ensure names are unique and not empty
     names = [r["name"].strip() for r in rows]
+    invalid_loads = {r["name"].strip(): problems for r in rows if (problems := validate_load(r))}
     if any(not n for n in names):
         st.error("Please ensure all optional loads have a name.")
     elif len(names) != len(set(names)):
         st.error("Duplicate names detected. Each optional load must have a unique name.")
+    elif invalid_loads:
+        st.error("**Not saved.** Please fix these first:\n" + "\n".join(f"- **{name}**: {' '.join(problems)}" for name, problems in invalid_loads.items()))
     else:
         optional_loads.save_optional_loads(rows)
         refresh_tab_titles()

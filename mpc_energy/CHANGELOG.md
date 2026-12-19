@@ -37,6 +37,7 @@
 * Fixed the hot water forecast overestimating heat losses, by taking the heater's energy out of the temperature history instead of ignoring the times it was heating.
 * Fixed the hot water forecast treating a heater with a power sensor in W as always heating if it used any standby power.
 * Fixed the hot water power unit defaulting to W for new loads.
+* Optional loads now have required fields (marked *), and can't be saved until they're filled in with valid values.
 
 ## 0.10.0
 * Changed Generic TOU retailer to native 5 minute time windows.

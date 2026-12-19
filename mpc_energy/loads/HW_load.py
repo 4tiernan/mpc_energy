@@ -6,6 +6,8 @@ from mpc_logger import logger
 import datetime
 import time
 import data_helpers
+import config_manager
+from loads.solar_gain import SolarGainModel, fit_solar_gain
 from collections import defaultdict
 
 HOT_WATER_TYPES = {
@@ -25,7 +27,8 @@ class HWLoad(OptionalLoad):
     The type of system changes the forecast:
     - electric: the tank only cools on its own, and 1 kWh of electricity adds 1 kWh of heat.
     - heat_pump: the tank only cools on its own, and 1 kWh of electricity adds COP kWh of heat.
-    - solar: the collectors also heat the tank at the times of day they have in the past. The booster is the same as electric.
+    - solar: the collectors also heat the tank, by an amount learned from each day's solar production forecast (kWh). The booster
+      is the same as electric.
     """
     def __init__(
         self,
@@ -63,6 +66,8 @@ class HWLoad(OptionalLoad):
         self.heat_pump_cop = float(heat_pump_cop) if float(heat_pump_cop) > 0 else DEFAULT_HEAT_PUMP_COP
         self.cop = self.heat_pump_cop if hot_water_type == "heat_pump" else 1.0 # Heat into the tank per kWh of electricity
         self.level_delta_keep_gains = hot_water_type == "solar" # Only solar heats the tank without using electricity
+
+        self.solar_gain_model: SolarGainModel | None = None # Solar heating for a day's solar forecast. None uses the average day.
 
         # Internal state
         self.current_power_kw = 0.0
@@ -114,6 +119,53 @@ class HWLoad(OptionalLoad):
                 if b.avg_state is not None:
                     b.avg_state *= self.power_scale_factor
         return binned
+
+    def level_delta_history_days(self) -> int:
+        """Solar needs a mix of sunny and cloudy days to learn from."""
+        return 28 if self.hot_water_type == "solar" else super().level_delta_history_days()
+
+    def _learn_from_daily_deltas(self, daily_deltas, start, end) -> None:
+        if self.hot_water_type != "solar":
+            return
+        self.solar_gain_model = None
+        try:
+            entity_id = config_manager.solcast_forecast_day_entity_ids()[0]
+            daily_forecast = {}
+            for h in self.ha.get_history(entity_id, start_time=start, end_time=end):
+                if h.state is not None and h.time.hour < 18: # The day's latest forecast, well before the sensor moves on to the next day
+                    daily_forecast[h.time.date()] = h.state
+            self.solar_gain_model = fit_solar_gain(daily_deltas, daily_forecast)
+        except Exception as e:
+            logger.warning(f"Failed to learn the solar heating of hot water load '{self.name}' from past solar forecasts. Error: {e}")
+
+        model = self.solar_gain_model
+        if model is None:
+            logger.info(f"Not enough solar forecast and tank temperature history to scale the solar heating of hot water load '{self.name}' with the solar forecast yet. Using the average day.")
+        else:
+            logger.debug(f"Solar heating of hot water load '{self.name}' from {model.days} days: {model.daily_gain(model.average_forecast_kwh):.1f}°C on an average day "
+                         f"({model.average_forecast_kwh:.1f} kWh solar forecast), changing by {model.slope:.2f}°C per kWh.")
+
+    def solar_forecast_by_date(self) -> dict[datetime.date, float]:
+        """Solar production forecast (kWh) for today and the following days. Days without a valid forecast are left out."""
+        today = datetime.datetime.now(self.local_tz).date()
+        forecast = {}
+        for i, entity_id in enumerate(config_manager.solcast_forecast_day_entity_ids()):
+            if not entity_id:
+                continue
+            try:
+                forecast[today + datetime.timedelta(days=i)] = self.ha.get_numeric_state(entity_id)
+            except Exception as e:
+                logger.warning(f"Couldn't get the solar forecast from '{entity_id}' for hot water load '{self.name}'. Using an average day. Error: {e}")
+        return forecast
+
+    def forecast_level_delta(self, time_index) -> np.ndarray:
+        average = super().forecast_level_delta(time_index) # Also updates the solar model when it's due
+        model = self.solar_gain_model
+        if model is None:
+            return average
+        forecast = self.solar_forecast_by_date()
+        profiles = {date: model.profile(forecast.get(date, model.average_forecast_kwh)) for date in {t.date() for t in time_index}}
+        return np.array([profiles[t.date()][(t.hour * 60 + t.minute) // 5] for t in time_index])
 
     def _power_looks_valid(self, power_kw: np.ndarray) -> bool:
         """Whether the heater's power history is in a believable range, as the wrong unit puts it out by 1000 times."""

@@ -225,6 +225,7 @@ class OptionalLoad:
         delta_count = np.zeros((7, 288)) # Level changes included
         valid_count = np.zeros((7, 288)) # Bins where the level is known, including ignored ones
         daily = defaultdict(lambda: {"net": 0.0, "losses": 0.0, "valid_bins": 0}) # Included level changes for each date
+        daily_deltas = defaultdict(lambda: np.zeros(288)) # Included level change in each 5 minute slot, for each date
         bins_since_charging = None # 5 minute bins since this load was last charging
         rejected_steps = 0
         for i in range(1, len(b_level)):
@@ -263,6 +264,7 @@ class OptionalLoad:
                     continue
                 delta_sum[weekday, slot] += delta
                 delta_count[weekday, slot] += 1
+                daily_deltas[bin_time.date()][slot] += delta
                 day["net"] += delta
                 day["losses"] += min(delta, 0.0)
 
@@ -302,12 +304,17 @@ class OptionalLoad:
             if date != today and day["valid_bins"] >= 0.8 * 288
         }
         self.daily_charged_kwh = {date: daily_charged[date] for date in self.daily_level_loss if date in daily_charged} if self.power_entity_id else {}
+        self._learn_from_daily_deltas({date: daily_deltas[date] for date in self.daily_level_loss}, start, rounded_now)
         report(1.0, "Done")
 
         self.avg_delta_profile = {all_tods[j]: smoothed[j] for j in range(288)}
         self.last_profile_update_timestamp = now_ts
         self.last_profile_days_ago = days_ago
         return self.avg_delta_profile
+
+    def _learn_from_daily_deltas(self, daily_deltas: dict[datetime.date, np.ndarray], start: datetime.datetime, end: datetime.datetime) -> None:
+        """Called when the profile is updated, with the level change in each 5 minute slot of each full day. For subclasses to learn more from."""
+        pass
 
     def _charging_threshold_kw(self, power_kw: np.ndarray) -> float:
         """Power above which the load counts as charging, rather than idle."""

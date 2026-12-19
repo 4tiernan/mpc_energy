@@ -195,7 +195,7 @@ for idx, row in enumerate(rows):
                 format_func=HOT_WATER_TYPES.get,
                 help=(
                     "Changes how the tank temperature is forecast. Conventional electric and heat pump tanks only cool down unless they're heating. "
-                    "Solar tanks also heat up on their own, at the times of day they have in the past. Heat pumps add more heat than the electricity they use."
+                    "Solar tanks also heat up on their own, based on the solar production forecast. Heat pumps add more heat than the electricity they use."
                 ),
             )
             if row["hot_water_type"] == "heat_pump":
@@ -203,6 +203,12 @@ for idx, row in enumerate(rows):
                     "Heat Pump COP", min_value=1.0, max_value=8.0, step=0.1,
                     value=min(max(float(row.get("heat_pump_cop") or DEFAULT_HEAT_PUMP_COP), 1.0), 8.0), key=f"hw_cop_{idx}",
                     help="Heat added to the tank for each kWh of electricity used, usually 3 to 4.5. Check the heat pump's datasheet.",
+                )
+            if row["hot_water_type"] == "solar":
+                st.info(
+                    "☀️ **How solar heating is forecast:** MPC Energy compares past days' solar production forecasts (total kWh for the day, from Solcast) "
+                    "with how much the sun heated the tank on those days. It then uses each coming day's solar forecast to predict how much the tank will heat up, "
+                    "so less heating is expected on cloudy days. It learns from up to 28 days of Home Assistant history, and uses the average day until it has at least 3 full days."
                 )
             c1, c2 = st.columns(2)
             row["temp_min"] = c1.text_input("Min Tank Temp (C) *", value=str(row.get("temp_min", "0.0")), key=f"hw_tmin_{idx}")

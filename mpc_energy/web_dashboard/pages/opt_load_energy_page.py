@@ -59,6 +59,7 @@ if (cache_key != st.session_state.debugger_profile_cache.get("last_key") or
     st.session_state.debugger_profile_cache["last_key"] = cache_key
     st.session_state.debugger_profile_cache["avg_delta_dict"] = avg_delta_dict
     st.session_state.debugger_profile_cache["weekday_profile"] = load.weekday_delta_profile if avg_delta_dict else None
+    st.session_state.debugger_profile_cache["solar_gain_model"] = getattr(load, "solar_gain_model", None) if avg_delta_dict else None
     st.session_state.debugger_profile_cache["daily_level_loss"] = dict(load.daily_level_loss) if avg_delta_dict else {}
     st.session_state.debugger_profile_cache["daily_charged"] = dict(load.daily_charged_kwh) if avg_delta_dict else {}
 else:
@@ -174,6 +175,23 @@ c1, c2, c3 = st.columns(3)
 c1.metric("Avg Daily Net Loss (kWh)" if is_solar_hw else "Avg Daily Loss (kWh)", round(sum(powers) * (5/60), 2))
 c2.metric("Peak Loss Power (W)", round(max(powers)*1000 if powers else 0, 1))
 c3.metric(f"Max 5m {unit} Drop", round(-min(deltas) if deltas else 0, 3))
+
+if is_solar_hw:
+    st.subheader("Solar Heating Forecast")
+    solar_model = st.session_state.debugger_profile_cache.get("solar_gain_model")
+    if solar_model is None:
+        st.info("Not enough solar forecast and tank temperature history yet (at least 3 full days are needed), so the MPC uses the average day shown above.")
+    else:
+        st.caption(f"The charts above show an average day. The MPC adjusts each day's solar heating to its solar production forecast, learned from {solar_model.days} past days.")
+        st.dataframe(pd.DataFrame([
+            {
+                "Day": date.strftime("%a %d %b"),
+                "Solar Production Forecast (kWh)": round(kwh, 1),
+                "Predicted Solar Heating (kWh)": round(solar_model.daily_gain(kwh) * kwh_per_level_unit, 1),
+                "Predicted Solar Heating (°C)": round(solar_model.daily_gain(kwh), 1),
+            }
+            for date, kwh in load.solar_forecast_by_date().items()
+        ]), width='stretch', hide_index=True)
 
 with st.expander("Raw Data Table"):
     st.dataframe(df, width='stretch')

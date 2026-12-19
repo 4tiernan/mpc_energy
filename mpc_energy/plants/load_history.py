@@ -53,8 +53,11 @@ class LoadHistory:
         self._no_history_dates: set[datetime.date] = set() # Days Home Assistant had no history for at all
         self.history_warning_logged = False
 
-    def get_days(self, days_ago: int) -> list[DayLoad]:
-        """Full days of load history from the last `days_ago` days (yesterday back), oldest first."""
+    def get_days(self, days_ago: int, progress=None) -> list[DayLoad]:
+        """
+        Full days of load history from the last `days_ago` days (yesterday back), oldest first.
+        progress: optional callback(days fetched, days to fetch), e.g. for a dashboard progress bar.
+        """
         today = datetime.datetime.now(self.local_tz).date()
         dates = [today - datetime.timedelta(days=d) for d in range(days_ago, 0, -1)]
         to_fetch = [date for date in dates if date not in self._days]
@@ -68,6 +71,8 @@ class LoadHistory:
                 self._days[date] = self._fetch_day(date)
             except Exception as e:
                 logger.warning(f"Failed to get the load history for {date}, skipping it. Error: {e}") # Not cached, so it's tried again next time
+            if progress is not None:
+                progress(i, len(to_fetch))
             if show_progress and (i % PROGRESS_LOG_EVERY_DAYS == 0 or i == len(to_fetch)):
                 logger.info(f"Load history: {_progress_bar(i, len(to_fetch))} {i}/{len(to_fetch)} days ({time.time() - started:.0f} s)")
 

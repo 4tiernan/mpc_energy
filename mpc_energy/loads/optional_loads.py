@@ -106,6 +106,7 @@ class OptionalLoad:
         self.avg_delta_profile = None
         self.weekday_delta_profile = None # [weekday, 5 minute slot] level change, when level_delta_by_weekday is set
         self.daily_level_loss = {} # date -> level lost that day, for each full day in the profile's history
+        self.daily_charged_kwh = {} # date -> energy charged that day (kWh), for the same days, when there's a power entity
         self.last_profile_update_timestamp = 0
         self.last_profile_days_ago = 0
 
@@ -140,7 +141,7 @@ class OptionalLoad:
         if hours is not None and (start is None or end is None):
             start, end = data_helpers.get_time_range_from_hours(hours, self.local_tz)
 
-        history = self.ha.get_history(self.power_entity_id, start_time=start, end_time=end)
+        history = data_helpers.power_history_unavailable_as_zero(self.ha.get_history(self.power_entity_id, start_time=start, end_time=end))
         #logger.debug(f"Raw history for opt load '{self.name}' (entity '{self.power_entity_id}') from {start} to {end}: {history}")
         if not history: return None
         
@@ -163,8 +164,16 @@ class OptionalLoad:
         self,
         days_ago: int = 14,
         hours_update_interval: int = 24,
+        progress=None,
     ) -> dict[datetime.time, float] | None:
-        """Calculate the average per-time-of-day level-change profile while the load is idle."""
+        """
+        Calculate the average per-time-of-day level-change profile while the load is idle.
+        progress: optional callback(fraction done, step description), e.g. for a dashboard progress bar.
+        """
+        def report(fraction: float, text: str) -> None:
+            if progress is not None:
+                progress(fraction, text)
+
         now_ts = time.time()
         if (self.avg_delta_profile is not None and
             self.last_profile_days_ago == days_ago and
@@ -180,6 +189,7 @@ class OptionalLoad:
             return None
 
         # Get history for both level (SOC/Temp) and Power
+        report(0.0, f"Fetching {days_ago} days of level history for '{self.level_entity_id}'...")
         h_level = self.ha.get_history(self.level_entity_id, start_time=start, end_time=rounded_now)
         # Binning back-fills before the first reading, e.g. when Home Assistant keeps less history than requested. Those
         # bins aren't real data, so they're skipped below.
@@ -188,12 +198,23 @@ class OptionalLoad:
         
         # Optional: Get power history to filter out charging periods
         b_power = []
+        first_power_time = None
         if self.power_entity_id:
-            h_power = self.ha.get_history(self.power_entity_id, start_time=start, end_time=rounded_now)
+            report(0.4, f"Fetching {days_ago} days of power history for '{self.power_entity_id}'...")
+            h_power = data_helpers.power_history_unavailable_as_zero(self.ha.get_history(self.power_entity_id, start_time=start, end_time=rounded_now))
+            first_power_time = h_power[0].time if h_power else None
             b_power = data_helpers.bin_data(h_power, bin_period, start, rounded_now, interpolation_method="step") # Power holds its value until the next update
 
+        report(0.8, "Building the profile...")
         if not b_level or len(b_level) < 2:
             return None
+
+        # Energy charged each date, from the power history (for the dashboard)
+        power_scale = getattr(self, "power_scale_factor", 1.0)
+        daily_charged = defaultdict(float)
+        for b in b_power:
+            if first_power_time is not None and b.time >= first_power_time and b.avg_state is not None and not np.isnan(b.avg_state):
+                daily_charged[b.time.date()] += max(b.avg_state, 0.0) * power_scale * bin_period / 60
 
         # Sum the level changes for each day of the week and 5 minute slot of the day
         delta_sum = np.zeros((7, 288))
@@ -271,6 +292,8 @@ class OptionalLoad:
             for date, day in sorted(daily.items())
             if date != today and day["valid_bins"] >= 0.8 * 288
         }
+        self.daily_charged_kwh = {date: daily_charged[date] for date in self.daily_level_loss if date in daily_charged} if self.power_entity_id else {}
+        report(1.0, "Done")
 
         self.avg_delta_profile = {all_tods[j]: smoothed[j] for j in range(288)}
         self.last_profile_update_timestamp = now_ts

@@ -3,7 +3,6 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 import numpy as np
-import data_helpers
 from loads.optional_loads import load_optional_load_instances
 from ha_api import HomeAssistantAPI
 import const
@@ -49,24 +48,18 @@ cache_key = (selected_load_name, days_to_analyze)
 # Check if we need to recalculate
 if (cache_key != st.session_state.debugger_profile_cache.get("last_key") or 
     st.button("Refresh History Data")):
-    with st.spinner("Fetching and processing historical deltas..."):
-        avg_delta_dict = load.get_level_delta_avg(days_ago=days_to_analyze, hours_update_interval=0)
-        st.session_state.debugger_profile_cache["last_key"] = cache_key
-        st.session_state.debugger_profile_cache["avg_delta_dict"] = avg_delta_dict
-        st.session_state.debugger_profile_cache["weekday_profile"] = load.weekday_delta_profile if avg_delta_dict else None
-        st.session_state.debugger_profile_cache["daily_level_loss"] = dict(load.daily_level_loss) if avg_delta_dict else {}
-        charged = {}
-        if avg_delta_dict and getattr(load, "power_entity_id", None):
-            # Energy charged each day, from the power entity. Read directly rather than with get_historical_power, which
-            # gives up when Home Assistant keeps less history than requested; days before the history starts are left out.
-            start, end = data_helpers.get_time_range_from_hours(days_to_analyze * 24, ha.local_tz)
-            power_history = [h for h in ha.get_history(load.power_entity_id, start_time=start, end_time=end) if h.state is not None]
-            if power_history:
-                first_time = power_history[0].time
-                for b in data_helpers.bin_data(power_history, 5, start, end, interpolation_method="step"):
-                    if b.time >= first_time:
-                        charged[b.time.date()] = charged.get(b.time.date(), 0.0) + max(b.avg_state or 0.0, 0.0) * 5 / 60
-        st.session_state.debugger_profile_cache["daily_charged"] = charged
+    progress_bar = st.progress(0.0, text="Fetching history from Home Assistant...")
+    avg_delta_dict = load.get_level_delta_avg(
+        days_ago=days_to_analyze,
+        hours_update_interval=0,
+        progress=lambda fraction, text: progress_bar.progress(fraction, text=text),
+    )
+    progress_bar.empty()
+    st.session_state.debugger_profile_cache["last_key"] = cache_key
+    st.session_state.debugger_profile_cache["avg_delta_dict"] = avg_delta_dict
+    st.session_state.debugger_profile_cache["weekday_profile"] = load.weekday_delta_profile if avg_delta_dict else None
+    st.session_state.debugger_profile_cache["daily_level_loss"] = dict(load.daily_level_loss) if avg_delta_dict else {}
+    st.session_state.debugger_profile_cache["daily_charged"] = dict(load.daily_charged_kwh) if avg_delta_dict else {}
 else:
     avg_delta_dict = st.session_state.debugger_profile_cache.get("avg_delta_dict")
 weekday_profile = st.session_state.debugger_profile_cache.get("weekday_profile")
@@ -110,7 +103,7 @@ else:
     # Day of the week averages, with what the MPC forecasts for each day
     st.subheader("Average by Day of the Week")
     by_weekday = [[kwh for d, kwh in zip(loss_dates, loss_kwh) if d.weekday() == w] for w in range(7)]
-    weekday_labels = [f"{name[:3]} ({len(v)})" for name, v in zip(day_names, by_weekday)]
+    weekday_labels = [f"{name} ({len(v)} day{'s' if len(v) != 1 else ''})" for name, v in zip(day_names, by_weekday)]
     if weekday_profile is not None:
         forecast_kwh = [max(-float(np.sum(weekday_profile[w])), 0.0) * kwh_per_level_unit for w in range(7)]
     else:

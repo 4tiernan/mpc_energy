@@ -121,6 +121,16 @@ def bin_data(
 
     return binned_history
 
+def power_history_unavailable_as_zero(history: list[Any]) -> list[Any]:
+    """
+    Treat unavailable/unknown readings (state None) in a power history as 0 kW. Many chargers and devices go unavailable
+    when idle; dropping those readings instead would carry the last (e.g. charging) power forward until the next reading.
+    """
+    for h in history:
+        if h.state is None:
+            h.state = 0.0
+    return history
+
 def interpolate_values(values: List[Optional[float]], method: str = "linear") -> List[float]:
     """Interpolate missing numeric values while preserving the list length."""
     s = pd.Series(values)

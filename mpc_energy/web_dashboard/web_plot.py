@@ -70,27 +70,40 @@ def get_segment_width(start_x: Any, end_x: Any) -> float:
 
 
 def render_daily_profit_table(st: Any, daily_profit_forecast: Sequence[dict[str, Any]]) -> None:
-    """Show the MPC's forecast profit for each day of the plan as a one row table, with a total."""
-    if not daily_profit_forecast:
+    """
+    Show the MPC's forecast profit for each coming day (tomorrow onwards) as a row of compact cells, with the total.
+    Today's remaining profit is already shown above in large font, so it's left out.
+    """
+    coming_days = list(daily_profit_forecast)[1:]
+    if not coming_days:
         return
 
-    row = {}
-    for i, day in enumerate(daily_profit_forecast):
-        date = datetime.date.fromisoformat(day["date"])
-        if i == 0:
-            label = "Today (remaining)"
-        elif i == 1:
-            label = "Tomorrow"
-        else:
-            label = date.strftime("%a %d %b")
-        row[label] = day["profit"]
-    row["Total"] = round(sum(day["profit"] for day in daily_profit_forecast), 2)
+    def money(value: float) -> str:
+        return f"-${abs(value):.2f}" if value < 0 else f"${value:.2f}"
 
-    st.dataframe(
-        [row],
-        hide_index=True,
-        width="stretch",
-        column_config={label: st.column_config.NumberColumn(label, format="$%.2f") for label in row},
+    def cell(label: str, value: float, emphasise: bool = False) -> str:
+        colour = "#e53935" if value < 0 else "#43a047"
+        border = "border-left: 1px solid rgba(128, 128, 128, 0.35); padding-left: 1rem;" if emphasise else ""
+        return (
+            f"<div style='flex: 1; min-width: 5.5rem; {border}'>"
+            f"<div style='font-size: 0.8em; opacity: 0.65; white-space: nowrap;'>{label}</div>"
+            f"<div style='font-size: 1.15em; font-weight: 600; color: {colour};'>{money(value)}</div>"
+            f"</div>"
+        )
+
+    cells = []
+    for i, day in enumerate(coming_days):
+        date = datetime.date.fromisoformat(day["date"])
+        cells.append(cell("Tomorrow" if i == 0 else date.strftime("%a %d %b"), day["profit"]))
+    total = round(sum(day["profit"] for day in coming_days), 2)
+    cells.append(cell(f"Next {len(coming_days)} days", total, emphasise=True))
+
+    st.markdown(
+        "<div style='border: 1px solid rgba(128, 128, 128, 0.25); border-radius: 0.5rem; padding: 0.6rem 1rem; margin-bottom: 0.75rem;'>"
+        "<div style='font-size: 0.9em; font-weight: 600; margin-bottom: 0.35rem;'>Forecast Profit</div>"
+        f"<div style='display: flex; gap: 1rem; flex-wrap: wrap;'>{''.join(cells)}</div>"
+        "</div>",
+        unsafe_allow_html=True,
     )
 
 DAYS_TO_SHOW_OPTIONS = [1, 2, 3, 7]

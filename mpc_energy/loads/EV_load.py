@@ -169,6 +169,10 @@ class EVLoad(OptionalLoad):
             
         return changed
 
+    # $/kWh for each 5 minute step the EV is below a target. Only needs to be well above any electricity price: a much larger
+    # penalty swamps the real costs when a target can't be met, and the solver can then return an inaccurate plan.
+    UNACHIEVABLE_PENALTY = 100.0
+
     def build_cvxpy(self, mpc):
         self.ev_charge_reward = np.zeros(int(mpc.N_5min), dtype=float)
         reward_steps = max(int(mpc.N_5min) - int(mpc.steps_per_hr*24), 0) # Only reward EV charging up to 1 day before the end of the horizon (6 days for 7), to avoid charging near the end of the forecast horizon.
@@ -215,7 +219,7 @@ class EVLoad(OptionalLoad):
         objective_term = (
             - cp.sum(cp.multiply(self.ev_charge_reward, self.p_ev)) * mpc.dt_5min
             - cp.sum(cp.multiply(self.charge_maintain_reward, self.ev_soc[0:-1])) * mpc.dt_5min
-            + cp.sum(self.unachievable_kwh) * 10000.0  # Penalty for missing user targets
+            + cp.sum(self.unachievable_kwh) * self.UNACHIEVABLE_PENALTY  # Penalty for missing user targets
             + cp.sum(self.p_min_shortfall) * mpc.dt_5min * 100.0 # Penalty for not following a manual override
         )
 
@@ -424,10 +428,14 @@ class EVLoad(OptionalLoad):
             p_max_arr = p_max_arr * availability
             logger.debug(f"EV '{self.name}' plugged in forecast: expected plugged in for {availability.mean() * 100:.0f}% of the plan.")
 
-        if not self.is_plugged_in and availability is None:
+        ignore_ev = not self.is_plugged_in and availability is None
+        if ignore_ev:
             # If the EV is not connected, zero out all power limits and SOC targets to remove EV impact from the optimization.
             p_max_arr[:] = 0.0
-            #draw_forecast[:] = 0.0
+            # The EV can't be charged in this plan, so stop the drain once it would be empty. Going below 0 kWh would be
+            # penalised for the rest of the plan with nothing the optimiser can do about it.
+            soc_left = np.maximum(float(self.current_ev_soc_kWh or 0.0) - np.cumsum(draw_forecast) * mpc.dt_5min, 0.0)
+            draw_forecast = -np.diff(soc_left, prepend=float(self.current_ev_soc_kWh or 0.0)) / mpc.dt_5min
             ev_soc_min_required_arr[:] = 0.0
             ev_soc_optimal_min_arr[:] = 0.0
             logger.debug(f"EV '{self.name}' is not currently plugged in. Ignoring EV load in MPC optimization.")
@@ -448,7 +456,7 @@ class EVLoad(OptionalLoad):
                 logger.warning(f"Unknown EV charging mode '{mode}', defaulting to 'Solar Smart' (no minimum SOC constraint).")
 
         # Apply Optimal Daily Min (Target by EOD)
-        if self.optimal_daily_min_soc > 0: 
+        if self.optimal_daily_min_soc > 0 and not ignore_ev:
             ev_soc_optimal_min_arr = self.build_ev_optimal_daily_min_mask(time_index, mpc)
         
         self.draw_forecast_param.value = draw_forecast

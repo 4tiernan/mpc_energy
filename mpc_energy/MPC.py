@@ -569,9 +569,10 @@ class MPC:
 
             grid_import = self.grid_import.value.tolist()
             grid_export = self.grid_export.value.tolist()
-            for i in range(len(grid_import)):
-                if grid_import[i] > self.power_threshold and grid_export[i] > self.power_threshold:
-                    logger.error(f"Simultaneous import and export detected at index {i}, time: {time_index[i].isoformat()} (import: {grid_import[i]:.2f} kW, export: {grid_export[i]:.2f} kW). This may indicate a problem with the solver or model formulation or buy price is below sell price.")
+            simultaneous = [i for i in range(len(grid_import)) if grid_import[i] > self.power_threshold and grid_export[i] > self.power_threshold]
+            if simultaneous: # One error for the whole plan, not one for each timestep
+                i = max(simultaneous, key=lambda idx: min(grid_import[idx], grid_export[idx]))
+                logger.error(f"Simultaneous import and export detected in {len(simultaneous)} timesteps from {time_index[simultaneous[0]].isoformat()} to {time_index[simultaneous[-1]].isoformat()}, worst at {time_index[i].isoformat()} (import: {grid_import[i]:.2f} kW, export: {grid_export[i]:.2f} kW). This may indicate a problem with the solver or model formulation or buy price is below sell price.")
 
             grid_net = (self.grid_import.value - self.grid_export.value).tolist()
             self.next_grid_interaction_kwh = self.calculate_next_grid_interaction_kwh(grid_net)

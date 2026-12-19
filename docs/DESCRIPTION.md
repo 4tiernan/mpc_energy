@@ -23,7 +23,7 @@ This document lists:
 | Alive Time | `s` | App uptime in seconds. |
 | Working Mode | — | Current operating mode string. |
 | System State | — | Compact summary string: mode, grid flow (with E or I for export or import), price and daily profit. |
-| Effective Price | `c/kWh` | Current effective cost of using electricity at this moment, use this value to control automations. <br>I.E. Charge the EV if the price is < 10 c/kWh. |
+| Effective Price | `c/kWh` | Cost per kWh of running an extra 1 kW load for the next hour: the profit lost over the whole 7 day plan, plus the extra battery wear and demand charge. Use this value to control automations. <br>I.E. Charge the EV if the price is < 10 c/kWh. Use a higher price to turn off than to turn on, as the load itself can change the price. |
 | Feed In Price | `c/kWh` | Current Amber feed-in price. |
 | General Price | `c/kWh` | Current Amber import/general price. |
 | Remaining API Calls | `calls` | Amber API remaining call count. |

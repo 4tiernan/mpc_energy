@@ -37,6 +37,10 @@ DISCHARGE_EFFICIENCY = 0.95
 GRID_IMPORT_PENALTY_COST = 0.00     # $/kWh penalty for using grid power
 FULL_BATTERY_REWARD = 0.03          # $/kWh, encourages the battery to be full by the end of the solar day
 
+# The effective price is the cost of adding this load to the plan, starting now
+EFFECTIVE_PRICE_EXTRA_LOAD_KW = 1.0
+EFFECTIVE_PRICE_EXTRA_LOAD_HOURS = 1.0
+
 
 # ---------- Notifications ----------
 # Only notify about errors that keep happening. A single failure (e.g. the plant dropping off for a second) is

@@ -110,9 +110,9 @@ wfig.add_trace(go.Bar(x=weekday_labels, y=weekday_average(household_kwh), name=f
 for name in optional_names:
     wfig.add_trace(go.Bar(x=weekday_labels, y=weekday_average(optional_kwh[name]), name=f"{name}, average",
                           hovertemplate=f"%{{x}}<br>{name}: %{{y:.1f}} kWh<extra></extra>"))
-wfig.add_trace(go.Scatter(x=weekday_labels, y=profiles.weekday_energy_kwh(), name="MPC forecast" + (" (excl. optional loads)" if optional_names else ""),
+wfig.add_trace(go.Scatter(x=weekday_labels, y=profiles.weekday_energy_kwh(), name=f"{household_label}, MPC forecast",
                           mode="markers", marker=dict(symbol="diamond", size=12, color="black"),
-                          hovertemplate="%{x}<br>MPC forecast: %{y:.1f} kWh<extra></extra>"))
+                          hovertemplate=f"%{{x}}<br>{household_label}, MPC forecast: %{{y:.1f}} kWh<extra></extra>"))
 wfig.update_layout(barmode="stack", yaxis_title="Energy (kWh)", hovermode="x unified", legend=LEGEND)
 st.plotly_chart(wfig, width="stretch")
 st.caption(

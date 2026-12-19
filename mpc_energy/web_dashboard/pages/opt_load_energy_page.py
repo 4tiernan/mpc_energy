@@ -116,8 +116,8 @@ else:
         charged_by_weekday = [[c for d, c in zip(loss_dates, charged_kwh) if d.weekday() == w] for w in range(7)]
         wfig.add_trace(go.Bar(x=weekday_labels, y=[float(np.mean(v)) if v else 0.0 for v in charged_by_weekday], name="Energy Charged (history average)",
                               marker_color="seagreen", hovertemplate="%{x}<br>Charged: %{y:.1f} kWh<extra></extra>"))
-    wfig.add_trace(go.Scatter(x=weekday_labels, y=forecast_kwh, name="Forecast", mode="markers",
-                              marker=dict(symbol="diamond", size=12, color="black"), hovertemplate="%{x}<br>Forecast: %{y:.1f} kWh<extra></extra>"))
+    wfig.add_trace(go.Scatter(x=weekday_labels, y=forecast_kwh, name=f"{loss_label} (MPC forecast)", mode="markers",
+                              marker=dict(symbol="diamond", size=12, color="black"), hovertemplate=f"%{{x}}<br>{loss_label}, MPC forecast: %{{y:.1f}} kWh<extra></extra>"))
     wfig.update_layout(barmode="group", yaxis_title="Energy (kWh)", hovermode="x unified",
                        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
     st.plotly_chart(wfig, width='stretch')

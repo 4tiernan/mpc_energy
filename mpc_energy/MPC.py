@@ -378,6 +378,7 @@ class MPC:
         ]
 
         total_load = self.load_forecast_param
+        self.optional_load_power = {} # Planned power variable of each optional load, by name
         mpc_instace = self
         for load in self.optional_loads:
             try:
@@ -385,6 +386,7 @@ class MPC:
                 constraints += l_constraints
                 objective_list.append(l_objective_term)
                 total_load += l_p_var
+                self.optional_load_power[load.name] = l_p_var
             except Exception as e:
                 logger.warning(f"Failed to build CVXPY expressions for optional load '{load.name}'. Error: {e}")
 
@@ -401,6 +403,20 @@ class MPC:
         )
 
         self.prob = cp.Problem(cp.Minimize(self.objective_expression), constraints)
+
+    def _solve_problem(self, verbose: bool = False) -> None:
+        """Solve with the current parameter values. Prefer ECOS for speed, but fall back to CLARABEL when ECOS reports an
+        inaccurate solution to avoid propagating unstable plans."""
+        with warnings.catch_warnings(record=True) as caught_warnings:
+            warnings.simplefilter("always", UserWarning)
+            self.prob.solve(solver=cp.ECOS, warm_start=True, max_iters=300, verbose=verbose) # Increased max iters to allow more time for solving
+            ecos_inaccurate = any("Solution may be inaccurate" in str(w.message) for w in caught_warnings)
+
+        if self.prob.status == "optimal_inaccurate" or ecos_inaccurate:
+            logger.warning(
+                f"ECOS returned {self.prob.status} (inaccurate={ecos_inaccurate}); retrying with CLARABEL."
+            )
+            self.prob.solve(solver=cp.CLARABEL, warm_start=True, verbose=verbose)
 
     def run_optimisation(self, price_data: price_data, is_fallback: bool = False) -> List[Any]:
         start_optimisation = time.time()
@@ -494,23 +510,7 @@ class MPC:
         self.solar_eod_reward_mask_param.value = solar_eod_reward_mask # Put the mask into the assigned parameter
 
         # ---------- Solve ----------
-        # Prefer ECOS for speed, but fall back to CLARABEL when ECOS reports an
-        # inaccurate solution to avoid propagating unstable plans.
-        ecos_inaccurate = False
-        def solve(self, verbose=False):
-
-            with warnings.catch_warnings(record=True) as caught_warnings:
-                warnings.simplefilter("always", UserWarning)
-                self.prob.solve(solver=cp.ECOS, warm_start=True, max_iters=300, verbose=verbose) # Increased max iters to allow more time for solving
-                ecos_inaccurate = any("Solution may be inaccurate" in str(w.message) for w in caught_warnings)
-
-            if self.prob.status == "optimal_inaccurate" or ecos_inaccurate:
-                logger.warning(
-                    f"ECOS returned {self.prob.status} (inaccurate={ecos_inaccurate}); retrying with CLARABEL."
-                )
-                self.prob.solve(solver=cp.CLARABEL, warm_start=True, verbose=verbose)
-
-        solve(self)
+        self._solve_problem()
 
         # Don't continue if the solver failed
         if self.prob.status not in ("optimal", "optimal_inaccurate"):
@@ -559,7 +559,7 @@ class MPC:
 
             
             logger.info("Running Solver again in verbose mode to get more details on the failure...")
-            solve(self, verbose=True)
+            self._solve_problem(verbose=True)
             
             raise RuntimeError(f"MPC solve failed: {self.prob.status}")
         
@@ -695,9 +695,10 @@ class MPC:
 
             mqtt_client.publish("home/mpc/output", json.dumps(output), retain=True)
         
-            self.current_effective_price = self.determine_current_effective_price(output) # Determine the current effective price of electricity based on the MPC plan and current conditions. 
-
             logger.info(f"Solver took {round(time.time()-start_optimisation,2)} seconds to get data, build and solve. The selected mode is: {output['plan_modes'][0]}")
+
+            # Must be last, as it solves again and overwrites the plan held in the CVXPY variables.
+            self.current_effective_price = self.calculate_effective_price(output)
 
             return [output, plotted_output]
 
@@ -882,8 +883,59 @@ class MPC:
         logger.debug(f"Determined control mode: {control_mode} based on MPC plan, with load: {output['load_power'][0]} kW, solar forecast: {output['solar_forecast'][0]} kW, solar used: {output['solar_used'][0]} kW, inverter power: {output['inverter_power'][0]} kW, grid net: {output['grid_net'][0]} kW, battery power: {output['battery_power'][0]} kW.")
         return output, control_mode
 
-    def determine_current_effective_price(self, output):
-        """Determine the current effective price of electricity in $/kWh based on the MPC plan and current conditions. This can be used to control devices through HA based on the current value of electricity."""
+    def _plan_costs(self) -> Dict[str, Any]:
+        """Costs ($) over the whole horizon of the plan currently held in the CVXPY variables, using the real (not uncertainty adjusted) prices."""
+        grid_import = np.asarray(self.grid_import.value, dtype=float)
+        grid_export = np.asarray(self.grid_export.value, dtype=float)
+        demand_price = float(self.demand_peak_price_param.value) # 0 without a demand tariff
+        peak_import_kw = float(np.max(grid_import * self.demand_mask_param.value))
+        return {
+            "grid": float(np.sum(grid_import * self.prices_buy - grid_export * self.prices_sell)) * self.dt_5min, # Negative of the profit
+            "battery_wear": float(np.sum(self.p_discharge.value)) * self.dt_5min * self.battery_min_export_cost,
+            "demand": peak_import_kw * demand_price,
+            "optional_load_kwh": {name: float(np.sum(power.value)) * self.dt_5min for name, power in self.optional_load_power.items()},
+        }
+
+    def calculate_effective_price(self, output) -> float:
+        """
+        Effective price of using electricity right now in $/kWh. Solves the plan again with a small extra load and returns the
+        profit lost over the whole horizon, plus the extra battery wear and demand charge, per extra kWh.
+
+        Call this after everything needed from the plan has been read, as the second solve overwrites the CVXPY variables.
+        """
+        start = time.time()
+        base_load = self.load_forecast_param.value
+        steps = min(int(round(const.EFFECTIVE_PRICE_EXTRA_LOAD_HOURS * self.steps_per_hr)), len(base_load))
+        extra_kwh = const.EFFECTIVE_PRICE_EXTRA_LOAD_KW * steps * self.dt_5min
+        try:
+            base = self._plan_costs()
+            extra_load = np.array(base_load, dtype=float)
+            extra_load[:steps] += const.EFFECTIVE_PRICE_EXTRA_LOAD_KW
+            self.load_forecast_param.value = extra_load
+            self._solve_problem()
+            if self.prob.status not in ("optimal", "optimal_inaccurate"):
+                raise RuntimeError(f"solver status: {self.prob.status}")
+            extra = self._plan_costs()
+        except Exception as e: # E.g. infeasible as the extra load would exceed the grid import limit
+            logger.warning(f"Couldn't solve the plan with extra load for the effective price, estimating it from the next grid interaction instead. Error: {e}")
+            return self.estimate_effective_price(output)
+        finally:
+            self.load_forecast_param.value = base_load
+
+        parts = {key: (extra[key] - base[key]) / extra_kwh for key in ("grid", "battery_wear", "demand")}
+        effective_price = sum(parts.values())
+        logger.debug(f"Effective price: {effective_price:.4f} $/kWh (lost profit={parts['grid']:.4f}, battery wear={parts['battery_wear']:.4f}, demand charge={parts['demand']:.4f}), took {time.time()-start:.2f} seconds.")
+
+        # Energy taken from an optional load isn't a cost in the profit, so the effective price is lower than it would otherwise be.
+        for name, base_kwh in base["optional_load_kwh"].items():
+            lost_kwh = base_kwh - extra["optional_load_kwh"][name]
+            if lost_kwh > 0.1:
+                logger.debug(f"Effective price doesn't include {lost_kwh:.2f} kWh the extra load would take from optional load '{name}'.")
+
+        return effective_price
+
+    def estimate_effective_price(self, output):
+        """Fallback estimate of the effective price in $/kWh from the next grid interaction in the plan, for when the plan can't be solved with extra load."""
         grid_net_list = output["grid_net"] # if grid_net is positive we are importing power 
         feedIn_price_list = output["prices_sell"]
         general_price_list = output["prices_buy"]

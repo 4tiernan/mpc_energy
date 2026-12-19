@@ -31,6 +31,7 @@
 * Added `day_3_profit` to `day_7_profit` attributes (and their dates) to the Profit Tomorrow sensor.
 * Added the Load Energy page (replacing the Load Debugger) showing each day's household energy use, day of the week averages and the forecast load profile.
 * Renamed the Opt Load Debugger page to Opt Load Energy and added each day's energy use and day of the week averages.
+* Effective Price is now the cost of running an extra 1 kW load for the next hour, found by solving the plan again with that load, instead of the price of the next grid interaction. It includes battery wear and demand charges.
 
 ## 0.10.0
 * Changed Generic TOU retailer to native 5 minute time windows.

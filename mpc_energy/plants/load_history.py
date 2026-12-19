@@ -1,6 +1,7 @@
 # Household load history by day, and the time of day / day of the week profiles built from it.
 # Used by the plant's load forecast and the Load Energy dashboard page.
 import datetime
+import time
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -12,6 +13,13 @@ BIN_MINUTES = 5
 BINS_PER_DAY = 24 * 60 // BIN_MINUTES
 COVERAGE_TOLERANCE = datetime.timedelta(minutes=60) # A day counts if its history starts and ends within this of midnight
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+PROGRESS_LOG_MIN_DAYS = 3 # Log progress when fetching more days than this (startup), not for the daily one day update
+PROGRESS_LOG_EVERY_DAYS = 4
+
+
+def _progress_bar(done: int, total: int, width: int = 20) -> str:
+    filled = round(width * done / total) if total else width
+    return "[" + "#" * filled + "-" * (width - filled) + "]"
 
 
 @dataclass
@@ -47,13 +55,24 @@ class LoadHistory:
         """Full days of load history from the last `days_ago` days (yesterday back), oldest first."""
         today = datetime.datetime.now(self.local_tz).date()
         dates = [today - datetime.timedelta(days=d) for d in range(days_ago, 0, -1)]
-        for date in dates:
-            if date not in self._days:
-                try:
-                    self._days[date] = self._fetch_day(date)
-                except Exception as e:
-                    logger.warning(f"Failed to get the load history for {date}, skipping it. Error: {e}") # Not cached, so it's tried again next time
-        return [self._days[date] for date in dates if self._days.get(date) is not None]
+        to_fetch = [date for date in dates if date not in self._days]
+
+        show_progress = len(to_fetch) > PROGRESS_LOG_MIN_DAYS
+        if show_progress:
+            logger.info(f"Fetching {len(to_fetch)} days of load history from Home Assistant for the load forecast. This can take a few minutes on first start; later updates only fetch new days.")
+        started = time.time()
+        for i, date in enumerate(to_fetch, start=1):
+            try:
+                self._days[date] = self._fetch_day(date)
+            except Exception as e:
+                logger.warning(f"Failed to get the load history for {date}, skipping it. Error: {e}") # Not cached, so it's tried again next time
+            if show_progress and (i % PROGRESS_LOG_EVERY_DAYS == 0 or i == len(to_fetch)):
+                logger.info(f"Load history: {_progress_bar(i, len(to_fetch))} {i}/{len(to_fetch)} days ({time.time() - started:.0f} s)")
+
+        days = [self._days[date] for date in dates if self._days.get(date) is not None]
+        if show_progress:
+            logger.info(f"Load history fetched: {len(days)} full days found in the last {days_ago} days.")
+        return days
 
     def _fetch_day(self, date: datetime.date) -> DayLoad | None:
         start = datetime.datetime.combine(date, datetime.time.min, tzinfo=self.local_tz)

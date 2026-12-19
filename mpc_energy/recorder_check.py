@@ -94,6 +94,7 @@ def check_recorder_history(ha, required_days: int) -> None:
     """Notify in Home Assistant if the recorder keeps less history than the forecasts use. Never raises."""
     try:
         keep_days = get_purge_keep_days()
+        logger.debug(f"Home Assistant recorder purge_keep_days detected: {keep_days if keep_days is not None else 'unknown (configuration not readable)'} (forecasts use up to {required_days} days).")
         if keep_days is None or keep_days >= required_days:
             if keep_days is not None:
                 ha.call_service("persistent_notification", "dismiss", {"notification_id": NOTIFICATION_ID})

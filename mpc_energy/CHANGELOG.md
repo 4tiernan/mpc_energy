@@ -19,6 +19,8 @@
 * Added `Excess Solar Remaining Today`, `Excess Solar Tomorrow` and `Excess Solar Day After Tomorrow` sensors showing the planned solar that isn't used on site.
 * Fixed optional load loss profiles counting days before Home Assistant's history starts as days with no losses.
 * Fixed optional load power history treating unavailable readings as the last power reading, which could count long idle periods as charging (hiding EV usage from the drain forecast) and overstate charged energy.
+* Fixed optional loads appearing to keep running long after they switched off, which hid EV driving from the drain forecast, overstated charged energy and took too much out of the household load forecast.
+* Fixed optional load power not being removed from the household load forecast on days the load finished before midday.
 * Fixed issue when house load went below 50w causing planning errors.
 * Error notifications now only fire when 3 or more errors occour within 10 mintues to stop random errors. 
 * Removed unnessesary import and export limitations to reduce wasted excess solar power. 

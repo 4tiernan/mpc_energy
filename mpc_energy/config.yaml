@@ -1,6 +1,6 @@
 name: "MPC Energy Dev"
 description: "A profit optimiser for home batteries with wholesale electricity pricing."
-version: "0.10.12"
+version: "0.10.13"
 slug: "mpc_energy"
 url: "https://github.com/4tiernan/mpc_energy" #HA URL for dev branch: https://github.com/4tiernan/mpc_energy#dev 
 init: false
@@ -22,6 +22,8 @@ services:
 map:
   - type: addon_config
     read_only: false
+  - type: homeassistant_config # Read only, to check the recorder's purge_keep_days
+    read_only: true
 
 startup: services
 

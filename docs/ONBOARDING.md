@@ -44,6 +44,13 @@ If the Day 5, 6 and 7 entities are left empty on the Solar Forecast Configuratio
 #### Home Assistant MQTT Integration and Mosquitto Broker App: <br>
 * Setup the [MQTT](https://www.home-assistant.io/integrations/mqtt) integration and the **required mosquito broker app**. Keep the MQTT login details handy to enter into the app config.
 
+#### Home Assistant Recorder History (Recommended):<br>
+* The load and EV forecasts learn each day of the week from up to 4 weeks of history, but Home Assistant only keeps 10 days by default. For the best forecasts, add this to your `configuration.yaml` and restart Home Assistant:
+```yaml
+recorder:
+  purge_keep_days: 28
+```
+
 #### Sigenergy (HACS):<br>
 * Setup the [Sigenergy](https://github.com/TypQxQ/Sigenergy-Local-Modbus?tab=readme-ov-file) integration.
 * **Note: The controls are disabled by default for saftey, please enable them as per the integration's instructions.**

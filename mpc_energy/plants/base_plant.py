@@ -13,6 +13,8 @@ from exceptions import HAAPIError, SigenergyConnectionError, PlantControlError
 from ha_api import HomeAssistantAPI
 from loads.optional_loads import OptionalLoad
 import data_helpers
+import const
+from plants.load_history import LoadHistory, LoadProfiles, build_load_profiles
 
 
 class BasePlant(ABC):
@@ -32,10 +34,12 @@ class BasePlant(ABC):
         self.local_tz: ZoneInfo = ha.local_tz
         
         self.time_step_minutes = 5
-        self.load_avg_days = 3
+        self.load_avg_days = const.LOAD_FORECAST_HISTORY_DAYS
 
         self.last_load_data_retrival_timestamp = 0
         self.avg_load_day = None
+        self.load_profiles: LoadProfiles | None = None # Average load by time of day and day of the week, None if using the configured default
+        self._load_history: LoadHistory | None = None
 
         self.history_since_midnight = None
         
@@ -295,25 +299,20 @@ class BasePlant(ABC):
                 return False
         return True
 
+    def get_load_history(self) -> LoadHistory:
+        """The household load history, by day (kept between updates so only new days are fetched)."""
+        if self._load_history is None:
+            self._load_history = LoadHistory(
+                ha=self.ha,
+                load_power_entity_id=self.load_power_entity_id,
+                local_tz=self.local_tz,
+                optional_loads=self.optional_loads,
+                power_scale_factor=self.power_scale_factor,
+            )
+        return self._load_history
+
     def update_load_avg(self, days_ago=7) -> list[data_helpers.BinnedStateClass]:
-        '''Calculate the average load power profile for a day based on the past load history.'''
-
-        # Determine the start and end datetimes for the requested history based on the number of days ago to look back from
-        today = datetime.datetime.now(self.local_tz).date()
-        end_date = today - datetime.timedelta(days=1) # Today doesn't have a full day so only go up to yesterday
-        start_date = end_date - datetime.timedelta(days=days_ago)
-
-        start = datetime.datetime.combine(start_date, datetime.time.min, tzinfo=self.local_tz)
-        end = datetime.datetime.combine(end_date, datetime.time.max, tzinfo=self.local_tz)
-
-        load_power_history = self.ha.get_history(self.load_power_entity_id, start_time=start, end_time=end)
-        # Apply scaling to the raw history data before binning
-        if self.power_scale_factor != 1.0:
-            for state in load_power_history:
-                try:
-                    state.state = float(state.state) * self.power_scale_factor
-                except:
-                    pass
+        '''Calculate the average load power profile for a day, and for each day of the week, based on the past load history.'''
 
         def get_default_avg_day():
             configured_avg_load = float(config_manager.estimated_daily_load_energy_consumption)
@@ -328,81 +327,27 @@ class BasePlant(ABC):
                 avg_day.append(data_helpers.BinnedStateClass(avg_state=constant_load_kw, states=[], time=t))
             return avg_day
 
-        # Check to see if the requested amount of data was recieved, use the configured default if not
-        if(not self.validate_returned_data_timedelta(data=load_power_history, requested_start=start, requested_end=end)):
+        days = self.get_load_history().get_days(days_ago)
+        profiles = build_load_profiles(days, const.LOAD_FORECAST_WEEKDAY_PRIOR_DAYS)
+        if profiles is None:
+            logger.warning(f"No full days of load history found in the last {days_ago} days.")
+            self.load_profiles = None
             return get_default_avg_day()
-        
 
-        # Bin whole history first
-        binned_load_history = data_helpers.bin_data(load_power_history, self.time_step_minutes, start, end)
-        
-        # Debias using optional loads if provided
-        if self.optional_loads:
-            for load in self.optional_loads:
-                if load.debias_load:
-                    opt_history = load.get_historical_power(start=start, end=end, bin_period=self.time_step_minutes)
-                    if opt_history:
-                        logger.debug(f"Debiasing load history using optional load: {load.name}")
-                        for i in range(min(len(binned_load_history), len(opt_history))):
-                            opt_val = opt_history[i].avg_state or 0.0
-                            binned_load_history[i].avg_state = max(binned_load_history[i].avg_state - opt_val, 0.0)
+        self.load_profiles = profiles
+        weekday_totals = ", ".join(f"{name[:3]} {kwh:.1f}" for name, kwh in zip(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], profiles.weekday_energy_kwh()))
+        logger.debug(f"Load forecast from {len(days)} days of history: {profiles.daily_energy_kwh():.1f} kWh/day on average. By day of the week (kWh): {weekday_totals}")
+        if len(days) < 7:
+            logger.info(f"Only {len(days)} full days of load history, so some days of the week use the all-days average.")
 
-        # Split binned history into days
-        history_by_day = defaultdict(list)
-        for b in binned_load_history:
-            try:
-                history_by_day[b.time.date()].append(b)
-            except AttributeError:
-                pass # Handle cases where bin might not have a date
-        
-        # --- Bin history data by day--- 
-        per_day_binned = []
-        expected_bins_per_day = int(24 * 60 / self.time_step_minutes)
-        for day, day_data in history_by_day.items():
-            try:
-                # Only include days that have at least the expected number of bins
-                # This avoids partial days (like a single midnight bin) causing index errors.
-                if len(day_data) >= expected_bins_per_day:
-                    per_day_binned.append(day_data[:expected_bins_per_day])
-                else:
-                    logger.debug(f"Day {day} has {len(day_data)} bins, expected {expected_bins_per_day}. Data: {day_data}")
-                    logger.warning(f"Skipping day {day} for average load calculation due to insufficient data bins: expected {expected_bins_per_day}, got {len(day_data)}.")
-            except Exception as e:
-                logger.warning(f"Skipping day {day} due to binning error: {e}")
-
-        if not per_day_binned:
-            logger.warning("No valid daily data found after binning load history.")
-            return get_default_avg_day()
-        
-
-        # --- Build average day ---
-        num_bins = len(per_day_binned[0])
-        avg_day = []
-
-        for i in range(num_bins):
-            states = []
-
-            for day_bins in per_day_binned:
-                val = day_bins[i].avg_state
-                if val is not None and not math.isnan(val):
-                    states.append(val)
-
-            if states:
-                avg_val = round(sum(states) / len(states), 2)
-                avg_val = max(avg_val, 0.0) # Ensure no negative values
-
-            else:
-                raise PlantControlError(f"No valid data for time bin {per_day_binned[0][i].time.time()} across all days.")
-
-            avg_day.append(
-                data_helpers.BinnedStateClass(
-                    avg_state=avg_val,
-                    states=states,
-                    time=per_day_binned[0][i].time.time()
-                )
+        return [
+            data_helpers.BinnedStateClass(
+                avg_state=round(max(float(kw), 0.0), 2),
+                states=[],
+                time=(datetime.datetime.min + datetime.timedelta(minutes=i * self.time_step_minutes)).time(),
             )
-        
-        return avg_day
+            for i, kw in enumerate(profiles.all_days)
+        ]
 
     def round_forecast_times(self, forecast_hours_from_now=None, forecast_till_time=None, forecast_start_time=None, forecast_end_time=None):
         if forecast_start_time is not None and forecast_end_time is not None:
@@ -431,7 +376,14 @@ class BasePlant(ABC):
             self.last_load_data_retrival_timestamp = time.time()
         return self.avg_load_day
     
-    def forecast_load_power(self, forecast_hours_from_now=None, forecast_till_time=None, forecast_start_time=None, forecast_end_time=None) -> list[data_helpers.BinnedStateClass]:
+    def _profile_load_kw(self, point_time: datetime.datetime, avg_day_kw_lookup: dict) -> float | None:
+        """Forecast load (kW) for a time: the day of the week profile when there's load history, else the average day."""
+        if self.load_profiles is not None:
+            slot = (point_time.hour * 60 + point_time.minute) // self.time_step_minutes
+            return float(self.load_profiles.weekday[point_time.weekday(), slot])
+        return avg_day_kw_lookup.get(point_time.time())
+
+    def forecast_load_power(self,forecast_hours_from_now=None, forecast_till_time=None, forecast_start_time=None, forecast_end_time=None) -> list[data_helpers.BinnedStateClass]:
         avg_day = self.get_load_avg(days_ago=self.load_avg_days)
 
         # Determine the current and the end of the forecast datetimes, both rounded to 5 min
@@ -453,8 +405,8 @@ class BasePlant(ABC):
         for i in range(forecast_steps):
             point_time = rounded_current_time + datetime.timedelta(minutes=self.time_step_minutes * i)
 
-            # Get kW for this time-of-day bin
-            power = avg_day_kw_lookup.get(point_time.time())
+            # Get kW for this day of the week and time of day bin
+            power = self._profile_load_kw(point_time, avg_day_kw_lookup)
 
             # Fallback if missing
             if power is None or math.isnan(power) or power <= 0:
@@ -491,7 +443,7 @@ class BasePlant(ABC):
         for i in range(forecast_steps):
             point_time = rounded_current_time + datetime.timedelta(minutes=step_minutes * i)
 
-            kw = avg_day_kw_lookup.get(point_time.time())
+            kw = self._profile_load_kw(point_time, avg_day_kw_lookup)
 
             # Fallback if missing
             if kw is None or math.isnan(kw):

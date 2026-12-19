@@ -24,7 +24,10 @@ SOLCAST_FORECAST_DAYS = 7           # Solcast day entities used: today, tomorrow
 # load, "battery idle, grid supplies load" becomes indistinguishable from "battery supplies load".
 POWER_THRESHOLD_KW = 0.05
 
-LOAD_INFLATION_PERCENTAGE = 20      # Percentage to inflate the load forecast by to ensure we don't run out in the morning
+LOAD_FORECAST_HISTORY_DAYS = 28     # Days of household load history used for the load forecast (4 of each day of the week).
+                                    # Home Assistant keeps 10 days by default; the forecast uses whatever full days it has.
+LOAD_FORECAST_WEEKDAY_PRIOR_DAYS = 1.0 # Days of the all-days average blended into each day of the week's load profile
+LOAD_INFLATION_PERCENTAGE = 20     # Percentage to inflate the load forecast by to ensure we don't run out in the morning
 LOAD_CORRECTION_RAMP_HOURS = 2      # Hours for actual-vs-forecast correction to fade back to 100% forecast
 LOAD_CORRECTION_RATIO_MIN = 0.25    # Minimum multiplier allowed when current load is below forecast
 LOAD_CORRECTION_RATIO_MAX = 2.0     # Maximum multiplier allowed when current load is above forecast

@@ -1,5 +1,7 @@
 ## 1.0.0
 * <font color="red">**Breaking:**</font> Increased the MPC forecast horizon from 72 hours to 7 days. Enable the Solcast `Forecast Day 5`, `Forecast Day 6` and `Forecast Day 7` entities in Home Assistant before updating; MPC Energy won't start without them. They're filled in on the Solar Forecast Configuration page automatically once found.
+* Household load forecast now learns each day of the week separately, from up to 4 weeks of history (previously the last 3 days averaged). Home Assistant keeps 10 days of history by default; <font color="red">increase the recorder's `purge_keep_days` to 28 or more for the best forecast</font>.
+* MPC Energy now reads the recorder's `purge_keep_days` from your Home Assistant configuration (read only) and shows a Home Assistant notification if it's less than 28 days.
 * MPC now follows semantic versioning (MAJOR.MINOR.DEV)
     * MAJOR changes come with breaking changes or significant usage changes. 
     * MINOR changes are backwards compatible new features, functionalities and bug fixes. 
@@ -23,6 +25,8 @@
 * Added a Days to Show selector to the MPC plot (1, 2, 3 or 7 days).
 * Replaced the Profit Tomorrow figure on the dashboard with a table of the forecast profit for each day of the plan.
 * Added `day_3_profit` to `day_7_profit` attributes (and their dates) to the Profit Tomorrow sensor.
+* Added the Load Energy page (replacing the Load Debugger) showing each day's household energy use, day of the week averages and the forecast load profile.
+* Renamed the Opt Load Debugger page to Opt Load Energy and added each day's energy use and day of the week averages.
 
 ## 0.10.0
 * Changed Generic TOU retailer to native 5 minute time windows.

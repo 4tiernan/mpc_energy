@@ -105,6 +105,7 @@ class OptionalLoad:
         # Profile Cache
         self.avg_delta_profile = None
         self.weekday_delta_profile = None # [weekday, 5 minute slot] level change, when level_delta_by_weekday is set
+        self.daily_level_loss = {} # date -> level lost that day, for each full day in the profile's history
         self.last_profile_update_timestamp = 0
         self.last_profile_days_ago = 0
 
@@ -198,6 +199,7 @@ class OptionalLoad:
         delta_sum = np.zeros((7, 288))
         delta_count = np.zeros((7, 288)) # Level changes included
         valid_count = np.zeros((7, 288)) # Bins where the level is known, including ignored ones
+        daily = defaultdict(lambda: {"net": 0.0, "losses": 0.0, "valid_bins": 0}) # Included level changes for each date
         bins_since_charging = None # 5 minute bins since this load was last charging
         rejected_steps = 0
         for i in range(1, len(b_level)):
@@ -221,6 +223,8 @@ class OptionalLoad:
                 continue
             weekday, slot = bin_time.weekday(), (bin_time.hour * 60 + bin_time.minute) // bin_period
             valid_count[weekday, slot] += 1
+            day = daily[bin_time.date()]
+            day["valid_bins"] += 1
 
             if not recently_charging:
                 delta = l2 - l1
@@ -229,6 +233,8 @@ class OptionalLoad:
                     continue
                 delta_sum[weekday, slot] += delta
                 delta_count[weekday, slot] += 1
+                day["net"] += delta
+                day["losses"] += min(delta, 0.0)
 
         if not delta_count.any(): return None
 
@@ -256,6 +262,15 @@ class OptionalLoad:
             logger.debug(f"Level loss by day of the week for optional load '{self.name}': {daily_totals}")
 
         logger.debug(f"Updated level loss profile for optional load '{self.name}' from {days_ago} days of history: {-float(np.sum(smoothed)):.2f} per day. Ignored {rejected_steps} implausible level steps.")
+
+        # Level lost each full day (a positive number, in level units), counted the same way as the profile:
+        # net of gains in net gains mode, otherwise only the drops
+        today = now.date()
+        self.daily_level_loss = {
+            date: max(-day["net"], 0.0) if self.level_delta_net_gains else -day["losses"]
+            for date, day in sorted(daily.items())
+            if date != today and day["valid_bins"] >= 0.8 * 288
+        }
 
         self.avg_delta_profile = {all_tods[j]: smoothed[j] for j in range(288)}
         self.last_profile_update_timestamp = now_ts

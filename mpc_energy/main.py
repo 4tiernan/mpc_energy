@@ -12,6 +12,7 @@ import const
 from exceptions import MPCEnergyError, HAAPIError
 import loads.optional_loads
 import config_manager
+import recorder_check
 import json
 import os
 from plants.plant_manager import load_plant_config
@@ -280,6 +281,7 @@ while(started == False):
         )
 
         check_solcast_day_entities(ha)
+        recorder_check.check_recorder_history(ha, required_days=const.LOAD_FORECAST_HISTORY_DAYS)
 
         opt_loads = loads.optional_loads.load_optional_load_instances(ha, ha.local_tz, ha_mqtt)
 

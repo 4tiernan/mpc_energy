@@ -2,17 +2,19 @@ import datetime
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
+import numpy as np
+import data_helpers
 from loads.optional_loads import load_optional_load_instances
 from ha_api import HomeAssistantAPI
 import const
 from web_dashboard.common import render_sidebar
 from loads.EV_plug_forecast import PlugInForecast
 
-st.set_page_config(page_title="Opt Load Debugger", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Opt Load Energy", layout="wide", initial_sidebar_state="collapsed")
 render_sidebar()
 
-st.title("🧪 Optional Load Loss Debugger")
-st.caption("Analyze background degradation for EVs or thermal losses for Hot Water, and EV plugged in forecasts.")
+st.title("🔌 Optional Load Energy")
+st.caption("Daily energy used by each optional load (EV driving or hot water losses) and its day of the week averages, the loss profiles the MPC forecasts with, and EV plugged in forecasts.")
 
 if "ha" not in st.session_state:
     st.session_state.ha = HomeAssistantAPI(base_url=const.HA_API_URL, token=const.HA_TOKEN)
@@ -52,13 +54,85 @@ if (cache_key != st.session_state.debugger_profile_cache.get("last_key") or
         st.session_state.debugger_profile_cache["last_key"] = cache_key
         st.session_state.debugger_profile_cache["avg_delta_dict"] = avg_delta_dict
         st.session_state.debugger_profile_cache["weekday_profile"] = load.weekday_delta_profile if avg_delta_dict else None
+        st.session_state.debugger_profile_cache["daily_level_loss"] = dict(load.daily_level_loss) if avg_delta_dict else {}
+        charged = {}
+        if avg_delta_dict and getattr(load, "power_entity_id", None):
+            # Energy charged each day, from the power entity. Read directly rather than with get_historical_power, which
+            # gives up when Home Assistant keeps less history than requested; days before the history starts are left out.
+            start, end = data_helpers.get_time_range_from_hours(days_to_analyze * 24, ha.local_tz)
+            power_history = [h for h in ha.get_history(load.power_entity_id, start_time=start, end_time=end) if h.state is not None]
+            if power_history:
+                first_time = power_history[0].time
+                for b in data_helpers.bin_data(power_history, 5, start, end, interpolation_method="step"):
+                    if b.time >= first_time:
+                        charged[b.time.date()] = charged.get(b.time.date(), 0.0) + max(b.avg_state or 0.0, 0.0) * 5 / 60
+        st.session_state.debugger_profile_cache["daily_charged"] = charged
 else:
     avg_delta_dict = st.session_state.debugger_profile_cache.get("avg_delta_dict")
 weekday_profile = st.session_state.debugger_profile_cache.get("weekday_profile")
+daily_level_loss = st.session_state.debugger_profile_cache.get("daily_level_loss", {})
+daily_charged = st.session_state.debugger_profile_cache.get("daily_charged", {})
 
 if not avg_delta_dict:
     st.error("No historical data found. Ensure the 'Level Entity ID' is correct and has history.")
     st.stop()
+
+# kWh per unit of level lost
+if load.load_type == "hot_water":
+    kwh_per_level_unit = float(getattr(load, 'volume_l', 0)) * 4.186 / 3600.0 # per °C
+    loss_label = "Heat Lost"
+else:
+    kwh_per_level_unit = float(getattr(load, 'capacity_kwh', 0)) / 100.0 # per % SOC
+    loss_label = "Energy Used (driving)" if is_ev else "Energy Lost"
+
+# --- Each day's energy ---
+st.subheader(f"Daily Energy: {selected_load_name}")
+if not daily_level_loss:
+    st.info("No full days of level history to show daily energy for yet.")
+else:
+    loss_dates = sorted(daily_level_loss)
+    loss_kwh = [daily_level_loss[d] * kwh_per_level_unit for d in loss_dates]
+    charged_kwh = [daily_charged.get(d, 0.0) for d in loss_dates]
+    labels = [d.strftime("%a %d %b") for d in loss_dates]
+
+    dfig = go.Figure()
+    dfig.add_trace(go.Bar(x=labels, y=loss_kwh, name=loss_label, marker_color="firebrick",
+                          hovertemplate=f"%{{x}}<br>{loss_label}: %{{y:.1f}} kWh<extra></extra>"))
+    if daily_charged:
+        dfig.add_trace(go.Bar(x=labels, y=charged_kwh, name="Energy Charged", marker_color="seagreen",
+                              hovertemplate="%{x}<br>Charged: %{y:.1f} kWh<extra></extra>"))
+    dfig.add_hline(y=float(np.mean(loss_kwh)), line_dash="dash", line_color="gray",
+                   annotation_text=f"Avg {loss_label.lower()} {np.mean(loss_kwh):.1f} kWh", annotation_position="top left")
+    dfig.update_layout(barmode="group", yaxis_title="Energy (kWh)", hovermode="x unified",
+                       legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
+    st.plotly_chart(dfig, width='stretch')
+
+    # Day of the week averages, with what the MPC forecasts for each day
+    st.subheader("Average by Day of the Week")
+    by_weekday = [[kwh for d, kwh in zip(loss_dates, loss_kwh) if d.weekday() == w] for w in range(7)]
+    weekday_labels = [f"{name[:3]} ({len(v)})" for name, v in zip(day_names, by_weekday)]
+    if weekday_profile is not None:
+        forecast_kwh = [max(-float(np.sum(weekday_profile[w])), 0.0) * kwh_per_level_unit for w in range(7)]
+    else:
+        forecast_kwh = [max(-float(np.sum(list(avg_delta_dict.values()))), 0.0) * kwh_per_level_unit] * 7
+
+    wfig = go.Figure()
+    wfig.add_trace(go.Bar(x=weekday_labels, y=[float(np.mean(v)) if v else 0.0 for v in by_weekday], name=f"{loss_label} (history average)",
+                          marker_color="firebrick", hovertemplate="%{x}<br>Average: %{y:.1f} kWh<extra></extra>"))
+    if daily_charged:
+        charged_by_weekday = [[c for d, c in zip(loss_dates, charged_kwh) if d.weekday() == w] for w in range(7)]
+        wfig.add_trace(go.Bar(x=weekday_labels, y=[float(np.mean(v)) if v else 0.0 for v in charged_by_weekday], name="Energy Charged (history average)",
+                              marker_color="seagreen", hovertemplate="%{x}<br>Charged: %{y:.1f} kWh<extra></extra>"))
+    wfig.add_trace(go.Scatter(x=weekday_labels, y=forecast_kwh, name="Forecast", mode="markers",
+                              marker=dict(symbol="diamond", size=12, color="black"), hovertemplate="%{x}<br>Forecast: %{y:.1f} kWh<extra></extra>"))
+    wfig.update_layout(barmode="group", yaxis_title="Energy (kWh)", hovermode="x unified",
+                       legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
+    st.plotly_chart(wfig, width='stretch')
+    st.caption("The number after each day is how many days of history it has." + (
+        " EV forecasts blend each day of the week with the all-days average, so days with little history stay close to the average." if is_ev
+        else " This load's forecast uses the same profile every day."))
+
+st.divider()
 
 # Calculate Power equivalent of the loss
 sorted_times = sorted(avg_delta_dict.keys())

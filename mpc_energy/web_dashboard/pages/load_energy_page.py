@@ -1,138 +1,134 @@
-import streamlit as st
-import plotly.graph_objects as go
 import datetime
-import pandas as pd
+
 import numpy as np
-from ha_api import HomeAssistantAPI
-from plants.plant_manager import GetPlant, load_plant_config
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
 import const
-import data_helpers
+from ha_api import HomeAssistantAPI
 from loads.optional_loads import load_optional_load_instances
-from mpc_logger import logger
+from plants.load_history import DAY_NAMES, DayLoad, LoadHistory, build_load_profiles
+from plants.plant_manager import GetPlant
 from web_dashboard.common import render_sidebar
 
-st.set_page_config(page_title="Load Debugger", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Load Energy", layout="wide", initial_sidebar_state="collapsed")
 render_sidebar()
 
-st.title("📈 Load Profile Debugger")
-st.write("This tool visualizes the data used by `update_load_avg` to predict your household consumption.")
+st.title("📈 Load Energy")
+st.caption(
+    "Daily household energy use, and the day of the week averages the MPC uses to forecast the load. "
+    "Base load is the household load with the optional loads set to debias the load forecast taken out."
+)
 
-# 1. Initialization
-ha = HomeAssistantAPI(base_url=const.HA_API_URL, token=const.HA_TOKEN)
-opt_loads = load_optional_load_instances(ha, ha.local_tz, None)
-plant = GetPlant(ha, opt_loads)
+# Keep the load history between reruns so only new days are fetched
+if "load_energy_history" not in st.session_state:
+    ha = HomeAssistantAPI(base_url=const.HA_API_URL, token=const.HA_TOKEN)
+    opt_loads = load_optional_load_instances(ha, ha.local_tz, None)
+    plant = GetPlant(ha, opt_loads)
+    if not plant:
+        st.error("Plant not configured. Please go to Plant Configuration first.")
+        st.stop()
+    st.session_state.load_energy_history = LoadHistory(
+        ha=ha,
+        load_power_entity_id=plant.load_power_entity_id,
+        local_tz=ha.local_tz,
+        optional_loads=opt_loads,
+        power_scale_factor=plant.power_scale_factor,
+    )
+    st.session_state.load_energy_tz = ha.local_tz
+history: LoadHistory = st.session_state.load_energy_history
+local_tz = st.session_state.load_energy_tz
 
-if not plant:
-    st.error("Plant not configured. Please go to Plant Configuration first.")
+c_days, c_refresh = st.columns([3, 1])
+days_to_show = c_days.slider(
+    "Days of history", 7, 56, const.LOAD_FORECAST_HISTORY_DAYS,
+    help=f"The MPC uses {const.LOAD_FORECAST_HISTORY_DAYS} days. Home Assistant keeps 10 days of history by default, so older days may be missing.",
+)
+if c_refresh.button("Refresh History Data", width="stretch"):
+    history._days.clear()
+
+with st.spinner("Fetching load history (only days not already fetched)..."):
+    days = history.get_days(days_to_show)
+profiles = build_load_profiles(days, const.LOAD_FORECAST_WEEKDAY_PRIOR_DAYS)
+
+if not days or profiles is None:
+    st.error(f"No full days of load history found for '{history.load_power_entity_id}' in the last {days_to_show} days.")
     st.stop()
 
-# 2. Controls
-col_ctrl1, col_ctrl2 = st.columns(2)
-days_to_fetch = col_ctrl1.slider("Days of history to analyze", 1, 14, 3)
-bin_size = col_ctrl2.selectbox("Bin Size (minutes)", [5, 15, 30, 60], index=0)
+optional_names = sorted({name for day in days for name in day.optional})
+base_kwh = [DayLoad.energy_kwh(day.base) for day in days]
+optional_kwh = {name: [DayLoad.energy_kwh(day.optional[name]) if name in day.optional else 0.0 for day in days] for name in optional_names}
+today_weekday = datetime.datetime.now(local_tz).weekday()
 
-if st.button("Fetch and Analyze Data"):
-    with st.spinner(f"Fetching last {days_to_fetch} days of load data..."):
-        # Replicate logic from BasePlant.update_load_avg
-        today = datetime.datetime.now(ha.local_tz).date()
-        end_date = today - datetime.timedelta(days=1)
-        start_date = end_date - datetime.timedelta(days=days_to_fetch)
-        
-        start = datetime.datetime.combine(start_date, datetime.time.min, tzinfo=ha.local_tz)
-        end = datetime.datetime.combine(end_date, datetime.time.max, tzinfo=ha.local_tz)
+m1, m2, m3, m4 = st.columns(4)
+m1.metric("Full Days of History", len(days))
+m2.metric("Avg Daily Base Load", f"{np.mean(base_kwh):.1f} kWh")
+m3.metric("Avg Daily Optional Loads", f"{sum(np.mean(v) for v in optional_kwh.values()):.1f} kWh" if optional_kwh else "None")
+m4.metric(f"Forecast Base Load ({DAY_NAMES[today_weekday]})", f"{profiles.weekday_energy_kwh()[today_weekday]:.1f} kWh",
+          help="What the MPC forecasts for a whole day like today, before the load inflation is added.")
 
-        # Get raw data
-        load_power_history = ha.get_history(plant.load_power_entity_id, start_time=start, end_time=end)
-        
-        if not load_power_history:
-            st.error(f"No history found for entity: {plant.load_power_entity_id}")
-            st.stop()
+# --- Each day's energy ---
+st.subheader("Daily Energy")
+day_labels = [day.date.strftime("%a %d %b") for day in days]
+fig = go.Figure()
+fig.add_trace(go.Bar(x=day_labels, y=base_kwh, name="Base Load", marker_color="#4c78a8",
+                     hovertemplate="%{x}<br>Base Load: %{y:.1f} kWh<extra></extra>"))
+for name in optional_names:
+    fig.add_trace(go.Bar(x=day_labels, y=optional_kwh[name], name=name,
+                         hovertemplate=f"%{{x}}<br>{name}: %{{y:.1f}} kWh<extra></extra>"))
+fig.add_hline(y=float(np.mean(base_kwh)), line_dash="dash", line_color="gray",
+              annotation_text=f"Avg base load {np.mean(base_kwh):.1f} kWh", annotation_position="top left")
+fig.update_layout(barmode="stack", yaxis_title="Energy (kWh)", hovermode="x unified",
+                  legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
+st.plotly_chart(fig, width="stretch")
 
-        # Binning
-        binned_load = data_helpers.bin_data(load_power_history, bin_size, start, end)
-        
-        # Debiasing
-        total_load_data = [b.avg_state if b.avg_state is not None else 0.0 for b in binned_load]
-        debiased_data = list(total_load_data)
-        optional_load_data = [0.0] * len(total_load_data)
+# --- Day of the week averages ---
+st.subheader("Average by Day of the Week")
+weekday_base = [[kwh for day, kwh in zip(days, base_kwh) if day.date.weekday() == w] for w in range(7)]
+avg_base = [float(np.mean(v)) if v else 0.0 for v in weekday_base]
+counts = [len(v) for v in weekday_base]
+weekday_labels = [f"{name[:3]} ({n})" for name, n in zip(DAY_NAMES, counts)]
 
-        if opt_loads:
-            for load in opt_loads:
-                if load.debias_load:
-                    opt_history = load.get_historical_power(start=start, end=end, bin_period=bin_size)
-                    if opt_history:
-                        for i in range(min(len(debiased_data), len(opt_history))):
-                            opt_val = opt_history[i].avg_state if opt_history[i].avg_state is not None else 0.0
-                            optional_load_data[i] += opt_val
-                            debiased_data[i] = max(debiased_data[i] - opt_val, 0.0)
+wfig = go.Figure()
+wfig.add_trace(go.Bar(x=weekday_labels, y=avg_base, name="Base Load (history average)", marker_color="#4c78a8",
+                      hovertemplate="%{x}<br>Base Load: %{y:.1f} kWh<extra></extra>"))
+for name in optional_names:
+    avg_opt = [float(np.mean([kwh for day, kwh in zip(days, optional_kwh[name]) if day.date.weekday() == w] or [0.0])) for w in range(7)]
+    wfig.add_trace(go.Bar(x=weekday_labels, y=avg_opt, name=name, hovertemplate=f"%{{x}}<br>{name}: %{{y:.1f}} kWh<extra></extra>"))
+wfig.add_trace(go.Scatter(x=weekday_labels, y=profiles.weekday_energy_kwh(), name="Forecast Base Load", mode="markers",
+                          marker=dict(symbol="diamond", size=12, color="black"),
+                          hovertemplate="%{x}<br>Forecast: %{y:.1f} kWh<extra></extra>"))
+wfig.update_layout(barmode="stack", yaxis_title="Energy (kWh)", hovermode="x unified",
+                   legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
+st.plotly_chart(wfig, width="stretch")
+st.caption(
+    "The number after each day is how many days of history it has. The forecast blends each day of the week with "
+    f"{const.LOAD_FORECAST_WEEKDAY_PRIOR_DAYS:g} day of the all-days average, so days with little history stay close to the average."
+)
 
-        # Reconstruct into Days
-        fig = go.Figure()
-        all_days_matrix = []
-        all_opt_matrix = []
-        all_total_matrix = []
-        
-        # Calculate bins per day
-        bins_per_day = int(24 * 60 / bin_size)
-        
-        for d in range(days_to_fetch):
-            start_idx = d * bins_per_day
-            end_idx = start_idx + bins_per_day
-            day_slice = debiased_data[start_idx:end_idx]
-            
-            if len(day_slice) == bins_per_day:
-                all_days_matrix.append(day_slice)
-                all_opt_matrix.append(optional_load_data[start_idx:end_idx])
-                all_total_matrix.append(total_load_data[start_idx:end_idx])
-                # Plot individual day
-                x_time = [datetime.time(hour=m // 60, minute=m % 60) for m in range(0, 1440, bin_size)]
-                fig.add_trace(go.Scatter(
-                    x=x_time, y=day_slice, 
-                    mode='lines', 
-                    name=f"Day -{days_to_fetch - d}",
-                    line=dict(width=1, color='rgba(100, 100, 100, 0.3)'),
-                    hoverinfo='skip'
-                ))
+# --- Time of day profile ---
+st.subheader("Time of Day Profile")
+selected_day = st.selectbox("Day of Week", options=list(range(7)), index=today_weekday, format_func=lambda d: DAY_NAMES[d])
+slot_times = [(datetime.datetime.min + datetime.timedelta(minutes=5 * j)).strftime("%H:%M") for j in range(len(profiles.all_days))]
 
-        # Calculate Average
-        if all_days_matrix:
-            avg_day = np.mean(all_days_matrix, axis=0)
-            avg_opt = np.mean(all_opt_matrix, axis=0)
-            avg_total = np.mean(all_total_matrix, axis=0)
-            x_time = [datetime.time(hour=m // 60, minute=m % 60) for m in range(0, 1440, bin_size)]
-            
-            fig.add_trace(go.Scatter(
-                x=x_time, y=avg_total,
-                mode='lines',
-                name='Average Total Load',
-                line=dict(color='blue', width=2, dash='dot')
-            ))
+pfig = go.Figure()
+for day in days:
+    if day.date.weekday() == selected_day:
+        pfig.add_trace(go.Scatter(x=slot_times, y=day.base, name=day.date.strftime("%d %b"), mode="lines",
+                                  line=dict(width=1, color="rgba(100, 100, 100, 0.35)"), hoverinfo="skip"))
+pfig.add_trace(go.Scatter(x=slot_times, y=profiles.all_days, name="All Days Average", mode="lines",
+                          line=dict(color="royalblue", width=2, dash="dot")))
+pfig.add_trace(go.Scatter(x=slot_times, y=profiles.weekday[selected_day], name=f"Forecast ({DAY_NAMES[selected_day]})", mode="lines",
+                          line=dict(color="green", width=3)))
+pfig.update_layout(xaxis_title="Time of Day", yaxis_title="Base Load (kW)", hovermode="x unified",
+                   legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
+st.plotly_chart(pfig, width="stretch")
 
-            fig.add_trace(go.Scatter(
-                x=x_time, y=avg_opt,
-                mode='lines',
-                name='Average Optional Load',
-                line=dict(color='orange', width=2)
-            ))
-
-            fig.add_trace(go.Scatter(
-                x=x_time, y=avg_day,
-                mode='lines',
-                name='Average Base Load (Debiased)',
-                line=dict(color='green', width=4)
-            ))
-
-            fig.update_layout(
-                title=f"Household Load Profile Analysis ({days_to_fetch} Days)",
-                xaxis_title="Time of Day",
-                yaxis_title="Load Power (kW)",
-                hovermode="x unified",
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
-            )
-
-            st.plotly_chart(fig, width='stretch')
-            
-            st.subheader("Statistical Summary")
-            st.write(f"Average Daily Energy Consumption (Base Load): **{round(sum(avg_day) * (bin_size/60), 2)} kWh**")
-            st.write(f"Average Daily Energy Consumption (Optional Loads): **{round(sum(avg_opt) * (bin_size/60), 2)} kWh**")
-            st.write(f"Peak Base Load: **{round(max(avg_day), 2)} kW** at {x_time[np.argmax(avg_day)]}")
+with st.expander("Daily Data Table"):
+    table = {"Date": [day.date.isoformat() for day in days], "Day": [DAY_NAMES[day.date.weekday()] for day in days],
+             "Base Load (kWh)": [round(v, 2) for v in base_kwh]}
+    for name in optional_names:
+        table[f"{name} (kWh)"] = [round(v, 2) for v in optional_kwh[name]]
+    table["Total (kWh)"] = [round(DayLoad.energy_kwh(day.total), 2) for day in days]
+    st.dataframe(pd.DataFrame(table), hide_index=True, width="stretch")

@@ -50,6 +50,8 @@ class LoadHistory:
         self.optional_loads = optional_loads or []
         self.power_scale_factor = power_scale_factor
         self._days: dict[datetime.date, DayLoad | None] = {} # None: checked and no full day of history
+        self._no_history_dates: set[datetime.date] = set() # Days Home Assistant had no history for at all
+        self.history_warning_logged = False
 
     def get_days(self, days_ago: int) -> list[DayLoad]:
         """Full days of load history from the last `days_ago` days (yesterday back), oldest first."""
@@ -72,6 +74,18 @@ class LoadHistory:
         days = [self._days[date] for date in dates if self._days.get(date) is not None]
         if show_progress:
             logger.info(f"Load history fetched: {len(days)} full days found in the last {days_ago} days.")
+
+        # One warning for the days Home Assistant has no history for, rather than one per day
+        missing = [date for date in dates if date in self._no_history_dates]
+        if missing and not self.history_warning_logged:
+            with_history = [date for date in dates if date not in self._no_history_dates]
+            since = f" (since {with_history[0].isoformat()})" if with_history else ""
+            logger.warning(
+                f"Home Assistant only has load history for {len(with_history)} of the last {days_ago} days{since} for "
+                f"'{self.load_power_entity_id}'. The load forecast works with less, but is most accurate with {days_ago} days: "
+                f"if the sensor isn't new, increase the recorder's purge_keep_days."
+            )
+            self.history_warning_logged = True
         return days
 
     def _fetch_day(self, date: datetime.date) -> DayLoad | None:
@@ -79,9 +93,10 @@ class LoadHistory:
         next_midnight = datetime.datetime.combine(date + datetime.timedelta(days=1), datetime.time.min, tzinfo=self.local_tz)
         last_bin = datetime.datetime.combine(date, datetime.time(23, 60 - BIN_MINUTES), tzinfo=self.local_tz)
 
-        history = self.ha.get_history(self.load_power_entity_id, start_time=start, end_time=next_midnight)
+        history = self.ha.get_history(self.load_power_entity_id, start_time=start, end_time=next_midnight, warn_if_empty=False) # get_days sums up missing days
         valid = [h for h in history if h.state is not None]
         if not valid:
+            self._no_history_dates.add(date)
             return None
         if valid[0].time > start + COVERAGE_TOLERANCE or valid[-1].time < next_midnight - COVERAGE_TOLERANCE:
             logger.debug(f"Load history for {date} only covers {valid[0].time.time()} to {valid[-1].time.time()}, skipping the day.")

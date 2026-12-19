@@ -1,5 +1,5 @@
 ## 1.0.0
-* **Breaking:** Increased the MPC forecast horizon from 72 hours to 7 days. Enable the Solcast `Forecast Day 5`, `Forecast Day 6` and `Forecast Day 7` entities in Home Assistant before updating; MPC Energy won't start without them. They're filled in on the Solar Forecast Configuration page automatically once found.
+* <font color="red">**Breaking:**</font> Increased the MPC forecast horizon from 72 hours to 7 days. Enable the Solcast `Forecast Day 5`, `Forecast Day 6` and `Forecast Day 7` entities in Home Assistant before updating; MPC Energy won't start without them. They're filled in on the Solar Forecast Configuration page automatically once found.
 * MPC now follows semantic versioning (MAJOR.MINOR.DEV)
     * MAJOR changes come with breaking changes or significant usage changes. 
     * MINOR changes are backwards compatible new features, functionalities and bug fixes. 

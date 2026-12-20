@@ -221,7 +221,7 @@ class HomeAssistantAPI:
             raise ValueError("start_time is required for history endpoint")
 
         url = self.base_url+f"/api/history/period/{start_time.isoformat()}"
-        params = {"filter_entity_id": entity_id}
+        params = {"filter_entity_id": entity_id, "no_attributes": ""} # Only the state and time are used. HA only checks that the flag is present.
         if end_time:
             params["end_time"] = end_time
 

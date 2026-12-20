@@ -37,6 +37,7 @@
 * Added Hot Water Automatic Control (off by default) and a Heater Switch to hot water loads, so MPC Energy can turn the heater on and off. The planned energy is delivered in full power runs.
 * Added Weekly Sanitisation to hot water loads, which heats the tank to a chosen temperature (65°C or more) at least once a week at the cheapest or sunniest time.
 * Hot water forecasts are now built during startup, rather than delaying the first plan.
+* History requests to Home Assistant no longer include attributes, to make them faster.
 * Changed the main solver from ECOS to CLARABEL, which is faster and stops the frequent "ECOS returned optimal_inaccurate" warnings with an EV load.
 * Fixed the hot water Rated Power setting being ignored, with 3.6 kW always used instead.
 * Fixed the hot water forecast overestimating heat losses, by taking the heater's energy out of the temperature history instead of ignoring the times it was heating.

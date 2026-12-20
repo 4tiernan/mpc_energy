@@ -1,7 +1,6 @@
 pandas
 numpy
 cvxpy
-ecos
 streamlit
 plotly
 streamlit-autorefresh

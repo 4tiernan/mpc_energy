@@ -405,18 +405,19 @@ class MPC:
         self.prob = cp.Problem(cp.Minimize(self.objective_expression), constraints)
 
     def _solve_problem(self, verbose: bool = False) -> None:
-        """Solve with the current parameter values. Prefer ECOS for speed, but fall back to CLARABEL when ECOS reports an
-        inaccurate solution to avoid propagating unstable plans."""
-        with warnings.catch_warnings(record=True) as caught_warnings:
-            warnings.simplefilter("always", UserWarning)
-            self.prob.solve(solver=cp.ECOS, warm_start=True, max_iters=300, verbose=verbose) # Increased max iters to allow more time for solving
-            ecos_inaccurate = any("Solution may be inaccurate" in str(w.message) for w in caught_warnings)
+        """Solve with the current parameter values. CLARABEL is faster than ECOS on this problem and handles the EV's target
+        penalties accurately. Anything it can't solve accurately is retried with HiGHS, to avoid using an unstable plan."""
+        try:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message="Solution may be inaccurate") # Handled below
+                self.prob.solve(solver=cp.CLARABEL, verbose=verbose)
+            problem = self.prob.status
+        except cp.SolverError as e:
+            problem = f"an error ({e})"
 
-        if self.prob.status == "optimal_inaccurate" or ecos_inaccurate:
-            logger.warning(
-                f"ECOS returned {self.prob.status} (inaccurate={ecos_inaccurate}); retrying with CLARABEL."
-            )
-            self.prob.solve(solver=cp.CLARABEL, warm_start=True, verbose=verbose)
+        if problem not in ("optimal", "infeasible", "unbounded"):
+            logger.warning(f"CLARABEL returned {problem}; retrying with HiGHS.")
+            self.prob.solve(solver=cp.HIGHS, verbose=verbose)
 
     def run_optimisation(self, price_data: price_data, is_fallback: bool = False) -> List[Any]:
         start_optimisation = time.time()

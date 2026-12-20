@@ -34,6 +34,9 @@
 * Effective Price is now the cost of running an extra 1 kW load for the next hour, found by solving the plan again with that load, instead of the price of the next grid interaction. It includes battery wear and demand charges.
 * Added a Hot Water System Type setting (Conventional Electric, Heat Pump or Solar with Electric Booster). Only solar tanks are forecast to heat up on their own, and heat pumps use a COP setting. <font color="red">Existing hot water loads are treated as Conventional Electric until changed on the Optional Loads page</font>.
 * Solar hot water heating is now forecast from each day's solar production forecast, learned by comparing past solar forecasts with how much the tank heated up on those days.
+* Added Hot Water Automatic Control (off by default) and a Heater Switch to hot water loads, so MPC Energy can turn the heater on and off. The planned energy is delivered in full power runs.
+* Added Weekly Sanitisation to hot water loads, which heats the tank to a chosen temperature (65°C or more) at least once a week at the cheapest or sunniest time.
+* Hot water forecasts are now built during startup, rather than delaying the first plan.
 * Fixed the hot water Rated Power setting being ignored, with 3.6 kW always used instead.
 * Fixed the hot water forecast overestimating heat losses, by taking the heater's energy out of the temperature history instead of ignoring the times it was heating.
 * Fixed the hot water forecast treating a heater with a power sensor in W as always heating if it used any standby power.

@@ -4,6 +4,7 @@ import loads.optional_loads as optional_loads
 import loads.EV_chargers.EV_charger as ev_charger
 from loads.HW_load import HOT_WATER_TYPES, DEFAULT_HOT_WATER_TYPE, DEFAULT_HEAT_PUMP_COP
 from loads.load_validation import validate_load
+from loads.sanitisation import MIN_SANITISE_TEMP
 from web_dashboard.common import render_sidebar
 import config_manager
 
@@ -220,6 +221,45 @@ for idx, row in enumerate(rows):
             row["max_charge_power_kw"] = c5.text_input("Rated Power (kW) *", value=str(row.get("max_charge_power_kw", "0.0")), key=f"hw_hp_{idx}", help="Electricity used while heating, always in kW. For a heat pump this is the electrical input, not the heat output. For solar it's the booster element.")
             row["power_entity_id"] = c6.text_input("Heater Power Entity ID", value=row.get("power_entity_id", ""), key=f"hw_hpent_{idx}")
             row["hw_power_unit_scale"] = c7.selectbox("Unit", options=["kW", "W"], index=1 if row.get("hw_power_unit_scale") == "W" else 0, key=f"hw_unit_{idx}", help="Unit of the Heater Power Entity.")
+            c_ctl1, c_ctl2 = st.columns(2)
+            c_ctl1.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+            row["auto_control"] = c_ctl1.toggle(
+                "Hot Water Automatic Control", value=bool(row.get("auto_control", False)), key=f"hw_auto_{idx}",
+                help=(
+                    "On: MPC Energy turns the heater on and off to follow the plan, while the main Automatic Control switch is also on. "
+                    "Off: the heater is still forecast and planned, but MPC Energy never touches its switch."
+                ),
+            )
+            row["switch_entity_id"] = c_ctl2.text_input(
+                "Heater Switch Entity ID" + (" *" if row["auto_control"] else ""), value=row.get("switch_entity_id", ""), key=f"hw_sw_{idx}",
+                help=(
+                    "The switch that turns the heater on and off. The plan's energy is delivered by running the heater at its Rated Power for less time, "
+                    "e.g. 1 kW planned for an hour becomes about 15 minutes of a 3.6 kW element. Only used while Hot Water Automatic Control is on."
+                ),
+            )
+            c_san1, c_san2 = st.columns(2)
+            c_san1.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+            row["sanitise_enabled"] = c_san1.checkbox(
+                "Weekly Sanitisation", value=bool(row.get("sanitise_enabled", False)), key=f"hw_san_{idx}",
+                help="Heats the tank to a high enough temperature to control legionella at least once a week.",
+            )
+            if row["sanitise_enabled"]:
+                row["sanitise_temp"] = c_san2.number_input(
+                    "Min Weekly Sanitisation Temp (C) *", min_value=MIN_SANITISE_TEMP, max_value=90.0, step=1.0,
+                    value=min(max(float(row.get("sanitise_temp") or MIN_SANITISE_TEMP), MIN_SANITISE_TEMP), 90.0), key=f"hw_santemp_{idx}",
+                    help=f"Can't be less than {MIN_SANITISE_TEMP:.0f}°C. The tank's own thermostat must be set higher than this.",
+                )
+                st.info(
+                    f"🦠 MPC Energy will aim to heat the tank to at least {row['sanitise_temp']:.0f}°C at least once per week to sanitise it, at the cheapest or sunniest time. "
+                    "If the tank already gets that hot on its own, no extra heating is added."
+                    + ("" if row["auto_control"] else " **While Hot Water Automatic Control is off this is only planned, as MPC Energy won't turn the heater on.**")
+                )
+            if row["auto_control"]:
+                st.warning(
+                    "MPC Energy will turn this heater on and off. The switch or contactor must be rated for the heater, and the tank's own thermostat and safety "
+                    "devices must stay in place. If you turn this off later, the switch stays as it was last left, so check it's on if the tank should heat by itself."
+                    + ("" if row["sanitise_enabled"] else " Turn on Weekly Sanitisation, or make sure the tank still regularly gets hot enough to control legionella (usually 60°C).")
+                )
             if row["hot_water_type"] == "solar" and not row["power_entity_id"]:
                 st.warning("Without a Heater Power Entity ID, heat from the electric booster can't be told apart from solar heat, so the forecast will overestimate solar.")
             row["reward_cents_per_kwh"] = st.text_input("Charge Reward (c/kWh)", value=str(row.get("reward_cents_per_kwh", "0.0")), key=f"hw_rew_{idx}")

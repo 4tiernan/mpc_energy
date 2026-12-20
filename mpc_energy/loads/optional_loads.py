@@ -376,6 +376,14 @@ class OptionalLoad:
         global_avg = sum(avg_delta.values()) / len(avg_delta)
         return np.array([avg_delta.get(t.time(), global_avg) for t in time_index])
 
+    def prepare_forecast(self) -> None:
+        """Called once during startup, for subclasses to build slow forecasts before the first plan. Must not raise."""
+        pass
+
+    def update_control(self) -> None:
+        """Called every main loop while automatic control is on, for subclasses that control a device between plans."""
+        pass
+
     def build_cvxpy(self, n, dt, mpc_soc, mpc_soc_min_param):
         """Define CVXPY variables, constraints and rewards."""
         raise NotImplementedError("Must implement build_cvxpy in subclass")

@@ -341,6 +341,9 @@ while(started == False):
             override_manager=control_mode_override_manager,
         ) 
 
+        for opt_load in opt_loads:
+            opt_load.prepare_forecast()
+
         started = True
     except Exception as e:
         FailSafe(e)
@@ -618,6 +621,7 @@ def main_loop_code() -> None:
     run_controller() # Run the selected controller 
     if(ha_mqtt.automatic_control_switch.state == True):
         for opt_load in opt_loads:
+            opt_load.update_control()
             if(opt_load.load_type == "ev" and opt_load.charger is not None):
                 try:
                     opt_load.run_override(plant) # Apply any manual charge override before the charger acts on its target

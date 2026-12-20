@@ -7,6 +7,8 @@ import datetime
 import time
 import data_helpers
 import config_manager
+from loads.on_off_control import on_off_schedule
+from loads.sanitisation import INTERVAL_SECONDS, MIN_SANITISE_TEMP, SanitisationTracker, choose_sanitise_slot
 from loads.solar_gain import SolarGainModel, fit_solar_gain
 from collections import defaultdict
 
@@ -18,6 +20,12 @@ HOT_WATER_TYPES = {
 DEFAULT_HOT_WATER_TYPE = "electric"
 DEFAULT_HEAT_PUMP_COP = 3.0
 DEFAULT_MAX_POWER_KW = 3.6
+
+# Shortest times to leave the heater on and off when it's controlled by a switch, to limit wear
+MIN_RUN_MINUTES = {"electric": 15, "solar": 15, "heat_pump": 30}
+MIN_OFF_MINUTES = 10
+SANITISE_PLAN_MARGIN = 0.5 # °C to plan above the sanitisation temperature, so small forecast errors don't leave the tank just short
+MAX_PLAN_AGE_SECONDS = 1800 # Don't act on a plan older than this
 
 class HWLoad(OptionalLoad):
     """
@@ -46,6 +54,9 @@ class HWLoad(OptionalLoad):
         max_charge_power_kw: float = 0.0,
         hot_water_type: str = DEFAULT_HOT_WATER_TYPE,
         heat_pump_cop: float = DEFAULT_HEAT_PUMP_COP,
+        switch_entity_id: str = "",
+        sanitise_temp: float = 0.0,
+        auto_control: bool = False,
     ):
         super().__init__(name, load_type, reward_cents_per_kwh, debias_load)
         self.reward_dollars_per_kwh = self.reward_cents_per_kwh / 100.0
@@ -68,6 +79,24 @@ class HWLoad(OptionalLoad):
         self.level_delta_keep_gains = hot_water_type == "solar" # Only solar heats the tank without using electricity
 
         self.solar_gain_model: SolarGainModel | None = None # Solar heating for a day's solar forecast. None uses the average day.
+
+        # On/off control, when it's enabled and there's a switch. Otherwise the heater is only forecast.
+        self.switch_entity_id = switch_entity_id.strip()
+        self.auto_control = bool(auto_control) and bool(self.switch_entity_id)
+        self.min_run_minutes = MIN_RUN_MINUTES[hot_water_type]
+        self.plan_valid = False # False when the tank couldn't be read for the plan
+        self.target_on: bool | None = None # What the plan wants now. None leaves the switch alone.
+        self.target_time = 0.0
+        self.switch_on: bool | None = None # Last known state, and when it last changed
+        self.switch_changed_time = 0.0
+        self.last_control_error_time = 0.0
+
+        # Weekly sanitisation. 0 is off.
+        self.sanitise_temp = max(float(sanitise_temp), MIN_SANITISE_TEMP) if float(sanitise_temp) > 0 else 0.0
+        self.sanitise_tracker: SanitisationTracker | None = None
+        self.sanitising_since: float | None = None # Set while heating to the sanitisation temperature
+        self.sanitise_heating_slots = 0
+        self.current_temp = 0.0
 
         # Internal state
         self.current_power_kw = 0.0
@@ -99,6 +128,7 @@ class HWLoad(OptionalLoad):
 
         # Thermal to Energy Conversion
         raw_temp = ha.get_numeric_state(self.level_entity_id) if self.level_entity_id else 0.0
+        self.current_temp = raw_temp
         
         if self.volume_l > 0 and self.temp_max > self.temp_min:
             # Energy Capacity (kWh) = (Volume * 4.186 * deltaT) / 3600
@@ -119,6 +149,20 @@ class HWLoad(OptionalLoad):
                 if b.avg_state is not None:
                     b.avg_state *= self.power_scale_factor
         return binned
+
+    def prepare_forecast(self) -> None:
+        """Build the forecast from history at startup, so the first plan doesn't have to wait for it."""
+        started = time.time()
+        logger.info(f"Building the forecast for hot water load '{self.name}' from up to {self.level_delta_history_days()} days of history. This can take a few minutes.")
+        try:
+            profile = self.get_level_delta_avg(days_ago=self.level_delta_history_days())
+            self._start_sanitise_tracker()
+            if profile is None:
+                logger.warning(f"No temperature history found for hot water load '{self.name}', so its usage and heat losses can't be forecast yet. Check the Tank Temperature Entity ID.")
+            else:
+                logger.info(f"Built the forecast for hot water load '{self.name}' ({time.time() - started:.0f} s).")
+        except Exception as e:
+            logger.warning(f"Couldn't build the forecast for hot water load '{self.name}' at startup, it'll be tried again for the first plan. Error: {e}")
 
     def level_delta_history_days(self) -> int:
         """Solar needs a mix of sunny and cloudy days to learn from."""
@@ -216,6 +260,10 @@ class HWLoad(OptionalLoad):
         self.solar_gain_param.value = np.zeros(n)
         # Solar gains the tank has no room for. Without it, solar gains into a full tank would be infeasible.
         self.solar_spill = cp.Variable(n, nonneg=True, name=f"{self.name}_solar_spill")
+        # Energy the tank has to reach at each timestep to sanitise it. The (expensive) short variable keeps it feasible.
+        self.sanitise_energy_param = cp.Parameter(n + 1, nonneg=True, name=f"{self.name}_sanitise_energy")
+        self.sanitise_energy_param.value = np.zeros(n + 1)
+        self.sanitise_short = cp.Variable(nonneg=True, name=f"{self.name}_sanitise_short")
         self.p_max_limit_param = cp.Parameter(nonneg=True, name=f"{self.name}_p_max_limit")
         self.p_max_limit_param.value = 0.0
 
@@ -229,6 +277,7 @@ class HWLoad(OptionalLoad):
             # Shortfall can only cover usage, and only solar gains can be spilled (not heat from the heater)
             self.shortfall <= self.draw_forecast_param,
             self.solar_spill <= self.solar_gain_param,
+            self.hw_energy + self.sanitise_short >= self.sanitise_energy_param - 0.001,
         ]
         
         # Maintenance reward: Tiny incentive to keep the tank full
@@ -237,18 +286,21 @@ class HWLoad(OptionalLoad):
         # Spill penalty: Cancels the reward for heating that only displaces free solar heat.
         objective_term = -cp.multiply(self.reward_dollars_per_kwh, self.p_hw) * dt \
                         +cp.multiply(self.shortfall, 10.0)*dt \
-                        +cp.multiply(self.solar_spill, max(self.reward_dollars_per_kwh, 0.0) + 0.001)*dt
+                        +cp.multiply(self.solar_spill, max(self.reward_dollars_per_kwh, 0.0) + 0.001)*dt \
+                        +self.sanitise_short * 5.0 / n # $5/kWh in total, as this is summed over every timestep
 
         return constraints, objective_term, self.p_hw
 
     def disable_load(self, mpc):
         """Sets internal CVXPY parameters to neutral values to effectively remove the load from optimization."""
         n = int(mpc.N_5min)
+        self.plan_valid = False
         self.soc_init_param.value = float(getattr(self, 'current_charge_kwh', 0.0) or 0.0)
         self.capacity_param.value = max(float(self.capacity_kwh), 0.001)
         self.p_max_limit_param.value = 0.0
         self.draw_forecast_param.value = np.zeros(n)
         self.solar_gain_param.value = np.zeros(n)
+        self.sanitise_energy_param.value = np.zeros(n + 1)
 
     def update_mpc_values(self, mpc, time_index):
         self.update_data()
@@ -269,6 +321,142 @@ class HWLoad(OptionalLoad):
         
         self.draw_forecast_param.value = np.maximum(draw_forecast, 0.0)
         self.solar_gain_param.value = np.maximum(-draw_forecast, 0.0) # Always zero unless it's a solar system
+        self.sanitise_energy_param.value = self._plan_sanitisation(mpc, draw_forecast)
+        self.plan_valid = True
+
+    def _start_sanitise_tracker(self) -> None:
+        """Find when the tank last reached the sanitisation temperature from its history."""
+        if self.sanitise_temp <= 0 or self.sanitise_tracker is not None:
+            return
+        now = time.time()
+        tracker = SanitisationTracker(self.sanitise_temp, now)
+        end = datetime.datetime.now(self.local_tz)
+        for h in self.ha.get_history(self.level_entity_id, start_time=end - datetime.timedelta(seconds=INTERVAL_SECONDS), end_time=end):
+            if h.state is not None:
+                tracker.add_reading(h.state, h.time.timestamp())
+        self.sanitise_tracker = tracker
+        if tracker.last_reached is None:
+            logger.info(f"Hot water load '{self.name}' hasn't reached {self.sanitise_temp:.0f}°C in its last 7 days of history, so sanitising it is planned within the next day or so.")
+        else:
+            logger.info(f"Hot water load '{self.name}' last reached {self.sanitise_temp:.0f}°C on {datetime.datetime.fromtimestamp(tracker.last_reached, self.local_tz):%a %d %b %H:%M}.")
+
+    def _electricity_price(self, mpc, power_kw: float) -> np.ndarray:
+        """Rough price ($/kWh) of running the heater in each timestep: the feed in price for the share covered by spare solar, otherwise the import price."""
+        n = int(mpc.N_5min)
+        spare_solar = np.clip((np.asarray(mpc.solar_5min, dtype=float) - np.asarray(mpc.load_5min, dtype=float)) / power_kw, 0.0, 1.0)
+        buy = np.array(mpc.prices_buy, dtype=float)
+        if mpc.demand_tarrif:
+            buy += np.asarray(mpc.demand_window_forecast, dtype=float) # Avoid demand windows, as $1/kWh more
+        return (spare_solar * np.asarray(mpc.prices_sell, dtype=float) + (1 - spare_solar) * buy)[:n]
+
+    def _plan_sanitisation(self, mpc, net_loss_kw: np.ndarray) -> np.ndarray:
+        """Choose when the tank should next reach the sanitisation temperature. Returns the energy it needs at each timestep (0 for none)."""
+        n, dt = int(mpc.N_5min), mpc.dt_5min
+        required = np.zeros(n + 1)
+        self.sanitise_heating_slots = 0
+        if self.sanitise_temp <= 0 or self.capacity_kwh <= 0:
+            return required
+        self._start_sanitise_tracker()
+        tracker, now = self.sanitise_tracker, time.time()
+        previous = tracker.last_reached
+        tracker.add_reading(self.current_temp, now)
+
+        power_kw = float(self.p_max_limit_param.value)
+        heat_kw = power_kw * self.cop
+        if self.sanitising_since is not None:
+            # Twice as long as heating the whole tank should take
+            if tracker.last_reached != previous:
+                logger.info(f"Hot water load '{self.name}' reached its sanitisation temperature of {self.sanitise_temp:.0f}°C.")
+                self.sanitising_since = None
+            elif now - self.sanitising_since > max(6.0, 2 * self.capacity_kwh / heat_kw) * 3600:
+                self.sanitising_since = None
+                tracker.retry_later(now)
+                self._warn_not_sanitised()
+
+        target_temp = min(self.sanitise_temp + SANITISE_PLAN_MARGIN, self.temp_max)
+        target = min((target_temp - self.temp_min) / (self.temp_max - self.temp_min), 1.0) * self.capacity_kwh
+        if self.sanitising_since is not None:
+            earliest_slot = latest_slot = 0 # Finish as soon as possible
+        else:
+            earliest_slot, latest_slot = (max(int((when - now) / (dt * 3600)), 0) for when in tracker.window())
+        slot, heating_slots = choose_sanitise_slot(self.current_charge_kwh, self.capacity_kwh, target, net_loss_kw, heat_kw,
+                                                   self._electricity_price(mpc, power_kw), dt, latest_slot, earliest_slot)
+        if slot > 0:
+            required[slot] = target
+
+        if self.sanitising_since is None and 0 < slot <= heating_slots:
+            logger.info(f"Heating hot water load '{self.name}' to {self.sanitise_temp:.0f}°C to sanitise it.")
+            self.sanitising_since = now
+        if self.sanitising_since is not None:
+            self.sanitise_heating_slots = max(heating_slots, 1) # Until the sensor confirms it
+        return required
+
+    def _warn_not_sanitised(self) -> None:
+        message = (
+            f"Hot water load '{self.name}' didn't reach its weekly sanitisation temperature of {self.sanitise_temp:.0f}°C. "
+            f"Check that the tank's thermostat is set higher than this, and that the heater and its switch are working. It will be tried again in about a day."
+        )
+        logger.warning(message)
+        try:
+            self.ha.create_persistent_notification(title="MPC Energy: Hot Water Not Sanitised", message=message, notification_id="mpc_energy_hot_water_sanitisation")
+        except Exception as e:
+            logger.warning(f"Couldn't send the sanitisation notification. Error: {e}")
+
+    def _plan_switch(self, plan_kw: np.ndarray, dt: float) -> np.ndarray:
+        """Work out when to switch the heater on to follow the plan, and set what it should be doing now."""
+        rated_kw = float(self.p_max_limit_param.value)
+        min_run_slots = int(np.ceil(self.min_run_minutes / 60 / dt - 1e-6))
+        schedule = on_off_schedule(plan_kw, rated_kw, dt, min_run_slots, on_now=bool(self.switch_on))
+
+        if schedule[0] and not self.switch_on:
+            # Wait for room for a whole run, rather than constantly topping up a full tank
+            room_needed = min(min_run_slots * dt * rated_kw * self.cop, self.capacity_kwh / 2)
+            if self.capacity_kwh - self.current_charge_kwh < room_needed:
+                run_end = int(np.argmin(schedule)) if not schedule.all() else len(schedule)
+                schedule[:run_end] = False
+
+        schedule[:self.sanitise_heating_slots] = True
+        self.target_on = bool(schedule[0]) if self.plan_valid else None
+        self.target_time = time.time()
+        return schedule
+
+    def update_control(self) -> None:
+        """Switch the heater to follow the plan. Called every main loop while the main Automatic Control switch is on."""
+        if not self.auto_control:
+            return
+        try:
+            self._update_switch()
+        except Exception as e:
+            if time.time() - self.last_control_error_time > 600: # Limit log spam
+                logger.error(f"Failed to control hot water load '{self.name}' with '{self.switch_entity_id}'. Error: {e}")
+                self.last_control_error_time = time.time()
+
+    def _update_switch(self) -> None:
+        now = time.time()
+        state = str(self.ha.get_state(self.switch_entity_id).get("state", "")).lower()
+        if state not in ("on", "off"):
+            return # Unavailable
+        is_on = state == "on"
+        if is_on != self.switch_on:
+            # Also catches it being switched by someone else. The time of the last change isn't known after a restart, so don't wait.
+            self.switch_changed_time = now if self.switch_on is not None else 0.0
+            self.switch_on = is_on
+
+        if self.target_on is None or now - self.target_time > MAX_PLAN_AGE_SECONDS:
+            return
+        wanted = self.target_on
+        minutes_since_change = (now - self.switch_changed_time) / 60
+        if minutes_since_change < (self.min_run_minutes if is_on else MIN_OFF_MINUTES):
+            wanted = is_on
+        if is_on and self.ha.get_numeric_state(self.level_entity_id) >= self.temp_max:
+            wanted = False
+
+        if wanted != is_on:
+            domain = self.switch_entity_id.split(".")[0]
+            self.ha.call_service(domain, "turn_on" if wanted else "turn_off", {"entity_id": self.switch_entity_id})
+            logger.info(f"Switched hot water load '{self.name}' {'on' if wanted else 'off'}.")
+            self.switch_on = wanted
+            self.switch_changed_time = now
 
     def get_results(self, dt):
         p_hw = self.p_hw.value
@@ -282,9 +470,14 @@ class HWLoad(OptionalLoad):
         delta_t = self.temp_max - self.temp_min
         temp_c = [round(self.temp_min + (x / self.capacity_kwh) * delta_t, 1) if self.capacity_kwh > 0 else self.temp_min for x in hw_energy_val.tolist()]
 
+        power = p_res
+        if self.auto_control:
+            rated_kw = round(float(self.p_max_limit_param.value), 2)
+            power = [rated_kw if on else 0.0 for on in self._plan_switch(p_hw, dt)]
+
         return {
             "raw_power": p_res,
-            "power": p_res,
+            "power": power,
             "soc_percent": soc_pct,
             "temp_c": temp_c
         }
@@ -309,6 +502,9 @@ class HWLoad(OptionalLoad):
             max_charge_power_kw=float(item.get("max_charge_power_kw", 0.0) or 0.0),
             hot_water_type=str(item.get("hot_water_type") or DEFAULT_HOT_WATER_TYPE),
             heat_pump_cop=float(item.get("heat_pump_cop", DEFAULT_HEAT_PUMP_COP) or DEFAULT_HEAT_PUMP_COP),
+            switch_entity_id=str(item.get("switch_entity_id") or ""),
+            sanitise_temp=float(item.get("sanitise_temp") or 0.0) if item.get("sanitise_enabled") else 0.0,
+            auto_control=bool(item.get("auto_control", False)),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -327,4 +523,8 @@ class HWLoad(OptionalLoad):
             "max_charge_power_kw": self.max_charge_power_kw,
             "hot_water_type": self.hot_water_type,
             "heat_pump_cop": self.heat_pump_cop,
+            "switch_entity_id": self.switch_entity_id,
+            "auto_control": self.auto_control,
+            "sanitise_enabled": self.sanitise_temp > 0,
+            "sanitise_temp": self.sanitise_temp,
         }

@@ -4,6 +4,8 @@ import math
 import re
 from typing import Any
 
+from loads.sanitisation import MIN_SANITISE_TEMP
+
 ENTITY_ID_PATTERN = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 
@@ -49,6 +51,16 @@ def validate_load(row: dict[str, Any]) -> list[str]:
         number("volume_l", "Tank Volume")
         number("max_charge_power_kw", "Rated Power")
         entity("power_entity_id", "Heater Power Entity ID", required=False)
+        if row.get("sanitise_enabled"):
+            sanitise_temp = number("sanitise_temp", "Min Weekly Sanitisation Temp")
+            if sanitise_temp is not None and sanitise_temp < MIN_SANITISE_TEMP:
+                problems.append(f"Min Weekly Sanitisation Temp can't be less than {MIN_SANITISE_TEMP:.0f}°C.")
+            elif sanitise_temp is not None and temp_max is not None and temp_max < sanitise_temp:
+                problems.append("Max Tank Temp can't be lower than the Min Weekly Sanitisation Temp.")
+        entity("switch_entity_id", "Heater Switch Entity ID", required=bool(row.get("auto_control"))) # Only needed to control the heater
+        switch = str(row.get("switch_entity_id") or "").strip()
+        if "." in switch and switch.split(".")[0] not in ("switch", "input_boolean"):
+            problems.append("Heater Switch Entity ID must be a switch or input_boolean.")
 
     elif load_type == "ev":
         entity("level_entity_id", "Battery SOC Entity ID")

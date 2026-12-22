@@ -223,8 +223,13 @@ for idx, row in enumerate(rows):
             row["hw_power_unit_scale"] = c7.selectbox("Unit", options=["kW", "W"], index=1 if row.get("hw_power_unit_scale") == "W" else 0, key=f"hw_unit_{idx}", help="Unit of the Heater Power Entity.")
             c_ctl1, c_ctl2 = st.columns(2)
             c_ctl1.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+            def sanitise_when_controlled(idx=idx):
+                """Turn on Weekly Sanitisation when control is turned on. It can still be turned off afterwards."""
+                if st.session_state[f"hw_auto_{idx}"]:
+                    st.session_state[f"hw_san_{idx}"] = True
+
             row["auto_control"] = c_ctl1.toggle(
-                "Hot Water Automatic Control", value=bool(row.get("auto_control", False)), key=f"hw_auto_{idx}",
+                "Hot Water Automatic Control", value=bool(row.get("auto_control", False)), key=f"hw_auto_{idx}", on_change=sanitise_when_controlled,
                 help=(
                     "On: MPC Energy turns the heater on and off to follow the plan, while the main Automatic Control switch is also on. "
                     "Off: the heater is still forecast and planned, but MPC Energy never touches its switch."
@@ -240,8 +245,10 @@ for idx, row in enumerate(rows):
             c_san1, c_san2 = st.columns(2)
             c_san1.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
             row["sanitise_enabled"] = c_san1.checkbox(
-                "Weekly Sanitisation", value=bool(row.get("sanitise_enabled", False)), key=f"hw_san_{idx}",
-                help="Heats the tank to a high enough temperature to control legionella at least once a week.",
+                "Weekly Sanitisation", key=f"hw_san_{idx}",
+                # Set by sanitise_when_controlled once the checkbox exists, so only give a starting value the first time
+                **({} if f"hw_san_{idx}" in st.session_state else {"value": bool(row.get("sanitise_enabled", row["auto_control"]))}),
+                help="Heats the tank to a high enough temperature to control legionella at least once a week. Turned on automatically when Hot Water Automatic Control is turned on.",
             )
             if row["sanitise_enabled"]:
                 row["sanitise_temp"] = c_san2.number_input(

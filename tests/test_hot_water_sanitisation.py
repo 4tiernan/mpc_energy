@@ -149,6 +149,13 @@ def test_low_thermostat_is_reported_and_retried(clock):
     assert all(gap >= DAY for gap in np.diff(tank.notifications)) # Not retried constantly
 
 
+def test_defaults_to_on_with_automatic_control():
+    config = {k: v for k, v in CONFIG.items() if k not in ("sanitise_enabled", "sanitise_temp")}
+    assert hw.HWLoad.from_dict(config).sanitise_temp == 65
+    assert hw.HWLoad.from_dict({**config, "auto_control": False}).sanitise_temp == 0
+    assert hw.HWLoad.from_dict({**config, "sanitise_enabled": False}).sanitise_temp == 0 # Turned off by the user
+
+
 def test_off_by_default(clock):
     load, _, _ = run(clock, Tank(clock), days=1, horizon_days=1, step_slots=48, sanitise_enabled=False)
     assert load.sanitise_temp == 0 and not load.sanitise_energy_param.value.any()

@@ -64,7 +64,8 @@ def clock(monkeypatch):
 
 def make_load(tank, switch="switch.hw", auto_control=True):
     load = hw.HWLoad.from_dict({"name": "HW", "load_type": "hot_water", "volume_l": 300, "temp_min": 45, "temp_max": 65, "max_charge_power_kw": 3.6,
-                                "level_entity_id": "sensor.t", "switch_entity_id": switch, "auto_control": auto_control})
+                                "level_entity_id": "sensor.t", "switch_entity_id": switch, "auto_control": auto_control,
+                                "sanitise_enabled": False}) # Covered in test_hot_water_sanitisation.py
     load.ha, load.local_tz = tank, TZ
     return load
 

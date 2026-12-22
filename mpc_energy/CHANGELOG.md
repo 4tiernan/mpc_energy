@@ -35,7 +35,7 @@
 * Added a Hot Water System Type setting (Conventional Electric, Heat Pump or Solar with Electric Booster). Only solar tanks are forecast to heat up on their own, and heat pumps use a COP setting. <font color="red">Existing hot water loads are treated as Conventional Electric until changed on the Optional Loads page</font>.
 * Solar hot water heating is now forecast from each day's solar production forecast, learned by comparing past solar forecasts with how much the tank heated up on those days.
 * Added Hot Water Automatic Control (off by default) and a Heater Switch to hot water loads, so MPC Energy can turn the heater on and off. The planned energy is delivered in full power runs.
-* Added Weekly Sanitisation to hot water loads, which heats the tank to a chosen temperature (65°C or more) at least once a week at the cheapest or sunniest time.
+* Added Weekly Sanitisation to hot water loads, which heats the tank to a chosen temperature (65°C or more) at least once a week at the cheapest or sunniest time. It's turned on by default with Hot Water Automatic Control.
 * Hot water forecasts are now built during startup, rather than delaying the first plan.
 * History requests to Home Assistant no longer include attributes, to make them faster.
 * Changed the main solver from ECOS to CLARABEL, which is faster and stops the frequent "ECOS returned optimal_inaccurate" warnings with an EV load.

@@ -503,7 +503,8 @@ class HWLoad(OptionalLoad):
             hot_water_type=str(item.get("hot_water_type") or DEFAULT_HOT_WATER_TYPE),
             heat_pump_cop=float(item.get("heat_pump_cop", DEFAULT_HEAT_PUMP_COP) or DEFAULT_HEAT_PUMP_COP),
             switch_entity_id=str(item.get("switch_entity_id") or ""),
-            sanitise_temp=float(item.get("sanitise_temp") or 0.0) if item.get("sanitise_enabled") else 0.0,
+            # Sanitisation defaults to on when the heater is controlled
+            sanitise_temp=float(item.get("sanitise_temp") or MIN_SANITISE_TEMP) if item.get("sanitise_enabled", item.get("auto_control", False)) else 0.0,
             auto_control=bool(item.get("auto_control", False)),
         )
 

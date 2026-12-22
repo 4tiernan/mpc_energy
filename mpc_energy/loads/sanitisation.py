@@ -55,8 +55,9 @@ def choose_sanitise_slot(energy_now: float, capacity: float, target: float, net_
     n = len(price)
     energy = np.empty(n + 1) # Without heating
     energy[0] = energy_now
+    floor = min(energy_now, 0.0) # The plan heats the tank to stop it cooling below its min temperature (0 kWh)
     for i in range(n):
-        energy[i + 1] = min(max(energy[i] - net_loss_kw[i] * dt, 0.0), capacity)
+        energy[i + 1] = min(max(energy[i] - net_loss_kw[i] * dt, floor), capacity)
 
     slots = np.arange(n + 1)
     deficit = np.maximum(target - energy, 0.0)

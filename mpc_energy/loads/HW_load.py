@@ -25,6 +25,7 @@ DEFAULT_MAX_POWER_KW = 3.6
 MIN_RUN_MINUTES = {"electric": 15, "solar": 15, "heat_pump": 30}
 MIN_OFF_MINUTES = 10
 SANITISE_PLAN_MARGIN = 0.5 # °C to plan above the sanitisation temperature, so small forecast errors don't leave the tank just short
+BELOW_MIN_COST = 2.0 # $ per kWh below the min temperature, per hour. Well above usual electricity prices, so a cold tank is heated straight away.
 MAX_PLAN_AGE_SECONDS = 1800 # Don't act on a plan older than this
 
 class HWLoad(OptionalLoad):
@@ -127,14 +128,16 @@ class HWLoad(OptionalLoad):
         self.max_charge_power_limit = self.max_charge_power_kw or get_val(self.max_charge_power_entity_id, DEFAULT_MAX_POWER_KW)
 
         # Thermal to Energy Conversion
-        raw_temp = ha.get_numeric_state(self.level_entity_id) if self.level_entity_id else 0.0
+        raw_temp = ha.get_numeric_state(self.level_entity_id) if self.level_entity_id else self.temp_min
+        if not 0 < raw_temp < 110: # Also catches nan. A faulty sensor would otherwise look like a cold tank and keep the heater on.
+            raise ValueError(f"tank temperature of {raw_temp}°C from '{self.level_entity_id}' isn't believable")
         self.current_temp = raw_temp
         
         if self.volume_l > 0 and self.temp_max > self.temp_min:
             # Energy Capacity (kWh) = (Volume * 4.186 * deltaT) / 3600
             self.capacity_kwh = (self.volume_l * 4.186 * (self.temp_max - self.temp_min)) / 3600.0
-            # Calculate level based on current temperature: % = (current_T - T_min) / (T_max - T_min)
-            self.current_level_percent = min(max((raw_temp - self.temp_min) / (self.temp_max - self.temp_min) * 100.0, 0.0), 100.0)
+            # Calculate level based on current temperature: % = (current_T - T_min) / (T_max - T_min). Negative when it's below the min temperature.
+            self.current_level_percent = min((raw_temp - self.temp_min) / (self.temp_max - self.temp_min) * 100.0, 100.0)
             self.current_charge_kwh = (self.current_level_percent / 100.0) * self.capacity_kwh
         else:
             self.current_level_percent = 0.0 
@@ -245,11 +248,10 @@ class HWLoad(OptionalLoad):
 
         self.p_hw = cp.Variable(n, nonneg=True, name=f"{self.name}_p_hw")
         self.hw_energy = cp.Variable(n + 1, name=f"{self.name}_energy")
-        # shortfall represents thermal usage that couldn't be met (i.e. water is cold).
-        # it prevents infeasibility when predicted usage spikes exceed heater capacity.
-        self.shortfall = cp.Variable(n, nonneg=True, name=f"{self.name}_shortfall")
+        # Energy below the min temperature. The tank can start there, or end up there when usage exceeds the heater's power.
+        self.below_min = cp.Variable(n, nonneg=True, name=f"{self.name}_below_min")
         
-        self.soc_init_param = cp.Parameter(nonneg=True, name=f"{self.name}_soc_init")
+        self.soc_init_param = cp.Parameter(name=f"{self.name}_soc_init") # Negative when the tank is below the min temperature
         self.soc_init_param.value = 0.0 # Will be updated with actual initial charge before optimization, but must be initialized to a valid value to avoid cvxpy errors.
         self.capacity_param = cp.Parameter(nonneg=True, name=f"{self.name}_capacity")
         self.capacity_param.value = max(self.capacity_kwh, 0.001)
@@ -270,22 +272,21 @@ class HWLoad(OptionalLoad):
         constraints = [
             self.hw_energy[0] == self.soc_init_param,
             self.hw_energy[1:] == self.hw_energy[:-1] + (self.p_hw * self.cop * dt) + (self.solar_gain_param - self.solar_spill) * dt
-                                  - (self.draw_forecast_param * dt) + (self.shortfall * dt),
-            self.hw_energy >= -0.001, # Small epsilon to prevent precision-based infeasibility
+                                  - (self.draw_forecast_param * dt),
+            self.hw_energy[1:] >= -self.below_min,
             self.hw_energy <= self.capacity_param + 0.001,
             self.p_hw <= self.p_max_limit_param,
-            # Shortfall can only cover usage, and only solar gains can be spilled (not heat from the heater)
-            self.shortfall <= self.draw_forecast_param,
+            # Only solar gains can be spilled (not heat from the heater)
             self.solar_spill <= self.solar_gain_param,
             self.hw_energy + self.sanitise_short >= self.sanitise_energy_param - 0.001,
         ]
         
         # Maintenance reward: Tiny incentive to keep the tank full
         # User reward: Incentivize heating when prices are low or solar is excess
-        # Shortfall penalty: High cost ensures shortfall is only used to prevent infeasibility.
+        # Below min penalty: Grows with time, so a tank below its min temperature is heated as soon as possible.
         # Spill penalty: Cancels the reward for heating that only displaces free solar heat.
         objective_term = -cp.multiply(self.reward_dollars_per_kwh, self.p_hw) * dt \
-                        +cp.multiply(self.shortfall, 10.0)*dt \
+                        +cp.multiply(self.below_min, BELOW_MIN_COST)*dt \
                         +cp.multiply(self.solar_spill, max(self.reward_dollars_per_kwh, 0.0) + 0.001)*dt \
                         +self.sanitise_short * 5.0 / n # $5/kWh in total, as this is summed over every timestep
 
@@ -464,7 +465,7 @@ class HWLoad(OptionalLoad):
         p_res = [round(float(x), 2) for x in p_hw.tolist()]
         
         hw_energy_val = self.hw_energy.value
-        soc_pct = [round((x / self.capacity_kwh) * 100, 2) if self.capacity_kwh > 0 else 0 for x in hw_energy_val.tolist()]
+        soc_pct = [round(max(x / self.capacity_kwh, 0.0) * 100, 2) if self.capacity_kwh > 0 else 0 for x in hw_energy_val.tolist()]
         
         # Calculate temperature: T = T_min + (E/Cap) * (T_max - T_min)
         delta_t = self.temp_max - self.temp_min

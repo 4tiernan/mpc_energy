@@ -172,6 +172,37 @@ def test_follows_the_real_plan_for_a_day(clock):
     assert on.sum() >= 3
 
 
+@pytest.mark.parametrize("start_temp", [36.0, 44.5])
+def test_tank_below_min_is_heated_straight_away(clock, start_temp):
+    """Even at night with cheap power later on, and the plan shows the real temperature."""
+    tank = Tank(temp=start_temp)
+    load = make_load(tank)
+    n, kwh_per_degree = 288, 300 * 4.186 / 3600
+    load.forecast_level_delta = lambda time_index: np.full(n, -0.04 * DT / kwh_per_degree) # Standing losses only
+    constraints, objective, power = load.build_cvxpy(SimpleNamespace(N_5min=n, dt_5min=DT, soc=None, soc_min_param=None))
+    price = np.where(np.arange(n) < 72, 0.5, 0.0) # Free in 6 hours
+    problem = cp.Problem(cp.Minimize(cp.sum(objective) + cp.sum(cp.multiply(price, power)) * DT), constraints)
+    needed_slots = int(np.ceil((45 - start_temp) * kwh_per_degree / (3.6 * DT)))
+    for slot in range(needed_slots + 1):
+        load.update_mpc_values(SimpleNamespace(N_5min=n, dt_5min=DT), range(n))
+        problem.solve(solver=cp.CLARABEL)
+        assert problem.status == "optimal"
+        results = load.get_results(DT)
+        assert results["temp_c"][0] == pytest.approx(tank.temp, abs=0.06) and min(results["soc_percent"]) >= 0
+        load.update_control()
+        if slot == 0:
+            assert tank.state == "on"
+        tank.temp += (3.6 if tank.state == "on" else 0.0) * DT / kwh_per_degree
+        clock.now += 300
+    assert tank.temp >= 45
+
+
+@pytest.mark.parametrize("temp", [0.0, -127.0, float("nan"), 2000.0])
+def test_faulty_temperature_is_not_a_cold_tank(temp):
+    with pytest.raises(ValueError):
+        make_load(Tank(temp=temp)).update_data()
+
+
 def test_invalid_plan_leaves_the_switch_alone():
     load = make_load(Tank(state="on"))
     mpc = SimpleNamespace(N_5min=48, dt_5min=DT, soc=None, soc_min_param=None)

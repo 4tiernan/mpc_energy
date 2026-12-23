@@ -384,6 +384,13 @@ class OptionalLoad:
         """Called every main loop while automatic control is on, for subclasses that control a device between plans."""
         pass
 
+    def plan_notice(self) -> dict[str, str] | None:
+        """
+        Why this load is left out of (or limited in) the current plan, for the dashboard. None when it's planned normally.
+        Returns a short "label" for the plot legend and a "message". Called after update_mpc_values.
+        """
+        return None
+
     def build_cvxpy(self, n, dt, mpc_soc, mpc_soc_min_param):
         """Define CVXPY variables, constraints and rewards."""
         raise NotImplementedError("Must implement build_cvxpy in subclass")

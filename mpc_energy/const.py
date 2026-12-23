@@ -17,6 +17,8 @@ MQTT_PORT = 1883
 # ---------- MPC tuning ----------
 MPC_HORIZON_HOURS = 7*24            # How far ahead the MPC plans. Solcast only covers today + 6 days, so the end of the
                                     # last day is filled by repeating the day before (see forecast_solar_power).
+ON_OFF_PLAN_HOURS = 36              # How far ahead to look when choosing when to run loads that can only be on or off
+ON_OFF_TIME_LIMIT_SECONDS = 20      # Longest to spend choosing. The best schedule found so far is then used.
 SOLCAST_FORECAST_DAYS = 7           # Solcast day entities used: today, tomorrow and days 3 to 7
 
 # Tolerance (kW) when comparing power values from the MPC plan. Plan values are rounded to 2 dp, so this only

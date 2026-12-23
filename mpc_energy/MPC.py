@@ -11,6 +11,7 @@ import warnings
 from External_Interfaces.amber_api import price_data
 from ha_api import HomeAssistantAPI
 
+import copy
 import json
 from plants.base_plant import BasePlant
 from exceptions import MPCEnergyError, MQTTAuthenticationError, MQTTConnectionError
@@ -404,6 +405,65 @@ class MPC:
 
         self.prob = cp.Problem(cp.Minimize(self.objective_expression), constraints)
 
+        self._build_on_off_problem()
+
+    def _build_on_off_problem(self) -> None:
+        """
+        Build a shorter copy of the problem to choose when to run the loads that can only be on or off (e.g. a hot water element).
+        On/off decisions take much longer to solve than the rest of the plan, so it only covers the first const.ON_OFF_PLAN_HOURS
+        and has to end with as much stored energy as the full plan has by then.
+        """
+        self.on_off_problem = None
+        loads = [load for load in self.optional_loads if load.name in self.optional_load_power and getattr(load, "plans_on_off", False)]
+        if not loads:
+            return
+        try:
+            short = copy.copy(self)
+            short.N_5min = min(int(const.ON_OFF_PLAN_HOURS * self.steps_per_hr), int(self.N_5min))
+            short.optional_loads = [copy.copy(load) for load in loads]
+            for load in short.optional_loads:
+                load.plans_on_off = False # The copies are built like any other load, then made on/off below
+            short.build_optimisation_template()
+
+            constraints, cost = [], 0
+            for load in short.optional_loads:
+                load_constraints, load_cost = load.build_on_off(short)
+                constraints += load_constraints
+                cost += load_cost
+
+            # Any shortfall in the stored energy at the end costs far more than electricity
+            short.end_levels = [(short.soc, self.soc)] + [(getattr(copied, load.level_variable), getattr(load, load.level_variable)) for copied, load in zip(short.optional_loads, loads)]
+            short.end_level_param = cp.Parameter(len(short.end_levels), name="end_level")
+            short.later_peak_param = cp.Parameter(nonneg=True, name="later_peak") # Peak demand the full plan has after this problem ends
+            end_short = cp.Variable(len(short.end_levels), nonneg=True)
+            constraints += [level[-1] + end_short[i] >= short.end_level_param[i] for i, (level, _) in enumerate(short.end_levels)]
+            constraints += [short.peak_demand >= short.later_peak_param]
+            short.prob = cp.Problem(cp.Minimize(short.objective_expression + cost + 5.0 * cp.sum(end_short)), short.prob.constraints + constraints)
+            short.on_off_pairs = list(zip(short.optional_loads, loads))
+            self.on_off_problem = short
+        except Exception as e:
+            logger.warning(f"Failed to build the on/off planning for {', '.join(load.name for load in loads)}, using their average power instead. Error: {e}")
+
+    def _update_on_off_problem(self, short) -> None:
+        """Copy the full plan's values into the shorter on/off problem."""
+        steps = int(short.N_5min)
+        def copy_parameters(source, target):
+            for name, parameter in vars(target).items():
+                original = getattr(source, name, None)
+                if isinstance(parameter, cp.Parameter) and isinstance(original, cp.Parameter):
+                    parameter.value = original.value if parameter.ndim == 0 else original.value[:parameter.size]
+
+        copy_parameters(self, short)
+        for copied, load in short.on_off_pairs:
+            copy_parameters(load, copied)
+        # Other optional loads (e.g. an EV) keep their planned power here. They can still move when the full plan is solved again.
+        on_off_names = [load.name for _, load in short.on_off_pairs]
+        other_power = sum((power.value for name, power in self.optional_load_power.items() if name not in on_off_names), np.zeros(int(self.N_5min)))
+        short.load_forecast_param.value = np.maximum(self.load_forecast_param.value + other_power, 0.0)[:steps]
+        short.end_level_param.value = np.array([level.value[steps] for _, level in short.end_levels])
+        later_import = (self.grid_import.value * self.demand_mask_param.value)[steps:]
+        short.later_peak_param.value = max(float(np.max(later_import, initial=0.0)), 0.0)
+
     def _solve_problem(self, verbose: bool = False) -> None:
         """Solve with the current parameter values. CLARABEL is faster than ECOS on this problem and handles the EV's target
         penalties accurately. Anything it can't solve accurately is retried with HiGHS, to avoid using an unstable plan."""
@@ -419,6 +479,36 @@ class MPC:
             logger.warning(f"CLARABEL returned {problem}; retrying with HiGHS.")
             self.prob.solve(solver=cp.HIGHS, verbose=verbose)
 
+    def _plan_on_off_loads(self) -> None:
+        """
+        Choose when to run the loads that can only be on or off, then plan everything else around those runs. Call this after the plan
+        has been solved, which is kept if a schedule can't be found.
+        """
+        short = self.on_off_problem
+        if short is None or not all(load.plan_valid for _, load in short.on_off_pairs):
+            return
+        start = time.time()
+        try:
+            self._update_on_off_problem(short)
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message="Solution may be inaccurate") # The best schedule found by the time limit is usable
+                # Within 1c of the best. Not relative, as large penalties (e.g. a very cold tank) would make it far too loose.
+                short.prob.solve(solver=cp.HIGHS, time_limit=const.ON_OFF_TIME_LIMIT_SECONDS, mip_abs_gap=0.01, mip_rel_gap=0.0)
+            if short.prob.status not in ("optimal", "optimal_inaccurate", "user_limit"):
+                raise RuntimeError(f"solver status: {short.prob.status}")
+            for copied, load in short.on_off_pairs:
+                load.fix_schedule(copied.on_off_schedule())
+            solve_time = time.time() - start
+            self._solve_problem()
+            if self.prob.status != "optimal":
+                raise RuntimeError(f"solver status with the schedule: {self.prob.status}")
+            logger.debug(f"Planned on/off loads in {solve_time:.2f} seconds ({short.prob.status}), and everything else around them in {time.time() - start - solve_time:.2f} seconds.")
+        except Exception as e:
+            logger.warning(f"Couldn't plan on/off runs for {', '.join(load.name for _, load in short.on_off_pairs)}, using their average power instead. Error: {e}")
+            for _, load in short.on_off_pairs:
+                load.release_schedule()
+            self._solve_problem()
+
     def run_optimisation(self, price_data: price_data, is_fallback: bool = False) -> List[Any]:
         start_optimisation = time.time()
 
@@ -428,10 +518,15 @@ class MPC:
         time_index = [now + timedelta(minutes=5 * i) for i in range(int(self.N_5min))]
 
         self.update_values(price_data, time_index)
+        load_notices = {} # Why a load is left out of or limited in this plan, by name, for the dashboard
         for load in self.optional_loads:
             try:
                 load.update_mpc_values(self, time_index)
+                notice = load.plan_notice()
+                if notice:
+                    load_notices[load.name] = notice
             except Exception as e:
+                load_notices[load.name] = {"label": "Unavailable", "message": f"{load.name} is unavailable, so it's left out of the plan. {e}"}
                 logger.warning(f"Failed to update optional load '{load.name}'s values for MPC. Error: {e}. Disabling this load for current MPC run.")
                 load.disable_load(self)
 
@@ -512,6 +607,8 @@ class MPC:
 
         # ---------- Solve ----------
         self._solve_problem()
+        if self.prob.status in ("optimal", "optimal_inaccurate"):
+            self._plan_on_off_loads()
 
         # Don't continue if the solver failed
         if self.prob.status not in ("optimal", "optimal_inaccurate"):
@@ -659,6 +756,7 @@ class MPC:
                 "soc_min": self.soc_min,
                 "soc_max": self.soc_max,
                 "optional_loads": optional_loads_results,
+                "optional_load_notices": load_notices,
             }
             output = self.convert_to_python(output) # Ensure all arrays and data is in the plain python format, ie no numpy
             output.update(self.get_runtime_status())

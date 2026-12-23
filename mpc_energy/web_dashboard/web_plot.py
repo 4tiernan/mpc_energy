@@ -106,6 +106,20 @@ def render_daily_profit_table(st: Any, daily_profit_forecast: Sequence[dict[str,
         unsafe_allow_html=True,
     )
 
+def render_load_notices(st: Any, notices: dict[str, dict[str, str]]) -> None:
+    """Explain why any optional loads aren't planned normally, e.g. an unplugged EV or an unavailable sensor."""
+    for notice in notices.values():
+        if notice["label"] == "Unavailable":
+            st.warning(notice["message"], icon="⚠️")
+        else:
+            st.info(notice["message"], icon="🔌")
+
+def load_display_name(output: dict[str, Any], load_name: str) -> str:
+    """Name of an optional load for the plot legend, including its status when it isn't planned normally."""
+    name = output["optional_loads"][load_name].get("display_name", load_name)
+    notice = output.get("optional_load_notices", {}).get(load_name)
+    return f"{name} [{notice['label']}]" if notice else name
+
 DAYS_TO_SHOW_OPTIONS = [1, 2, 3, 7]
 DEFAULT_DAYS_TO_SHOW = 3
 
@@ -210,6 +224,7 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
     col7.write(f"<span style='font-size: 0.9em'><b>Override Remaining</b></span><br><span style='font-size: 0.9em'>{'Active: ' + str(round(override_remaining/60, 1)) + ' min' if manual_override and override_remaining > 0 else 'Not active'}</span>", unsafe_allow_html=True)
 
     render_daily_profit_table(st, output.get("daily_profit_forecast", []))
+    render_load_notices(st, output.get("optional_load_notices", {}))
 
     toggle_col, days_col = st.columns([1, 2])
     show_mode_shading = toggle_col.toggle(
@@ -458,7 +473,7 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
                 fig.add_trace(go.Scatter(
                     x=time_index,
                     y=round_list(load_data["power"]),
-                    name=f"{load_data.get('display_name', load_name)} Power (kW)",
+                    name=f"{load_display_name(output, load_name)} Power (kW)",
                     line=dict(width=2, shape="hv") # Color will be assigned by Plotly default
                 ), row=1, col=1, secondary_y=False)
     fig.add_trace(go.Scatter(
@@ -549,7 +564,7 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
                 fig.add_trace(go.Scatter(
                     x=time_index,
                     y=round_list(load_data["soc_percent"][:-1]),
-                    name=f"{load_data.get('display_name', load_name)} {load_data.get('soc_label', 'SOC (%)')}",
+                    name=f"{load_display_name(output, load_name)} {load_data.get('soc_label', 'SOC (%)')}",
                     line=dict(shape="hv") # Color will be assigned by Plotly default
                 ), row=2, col=1, secondary_y=True)
 
@@ -557,7 +572,7 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
                 fig.add_trace(go.Scatter(
                     x=time_index,
                     y=load_data["plugged_in_forecast"],
-                    name=f"{load_data.get('display_name', load_name)} Plugged In (Forecast)",
+                    name=f"{load_display_name(output, load_name)} Plugged In (Forecast)",
                     line=dict(shape="hv", width=0),
                     fill="tozeroy",
                     opacity=0.15,
@@ -569,7 +584,7 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
                 fig.add_trace(go.Scatter(
                     x=time_index,
                     y=round_list(load_data["temp_c"][:-1]),
-                    name=f"{load_name} Temp (°C)",
+                    name=f"{load_display_name(output, load_name)} Temp (°C)",
                     line=dict(dash="dot", width=2),
                     hovertemplate="%{y:.1f} °C<extra></extra>"
                 ), row=2, col=1, secondary_y=True)

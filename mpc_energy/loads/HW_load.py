@@ -26,6 +26,8 @@ MIN_RUN_MINUTES = {"electric": 15, "solar": 15, "heat_pump": 30}
 MIN_OFF_MINUTES = 10
 SANITISE_PLAN_MARGIN = 0.5 # °C to plan above the sanitisation temperature, so small forecast errors don't leave the tank just short
 BELOW_MIN_COST = 2.0 # $ per kWh below the min temperature, per hour. Well above usual electricity prices, so a cold tank is heated straight away.
+ON_OFF_HOURS = 24 # Plan a controlled heater as only on or off for this long. Later on it's planned as an average power, as it takes much longer to solve.
+START_COST = 0.03 # $ per start, to avoid lots of short runs
 MAX_PLAN_AGE_SECONDS = 1800 # Don't act on a plan older than this
 
 class HWLoad(OptionalLoad):
@@ -39,6 +41,8 @@ class HWLoad(OptionalLoad):
     - solar: the collectors also heat the tank, by an amount learned from each day's solar production forecast (kWh). The booster
       is the same as electric.
     """
+    level_variable = "hw_energy" # Stored energy (kWh), for on/off planning
+
     def __init__(
         self,
         name: str,
@@ -85,6 +89,8 @@ class HWLoad(OptionalLoad):
         self.switch_entity_id = switch_entity_id.strip()
         self.auto_control = bool(auto_control) and bool(self.switch_entity_id)
         self.min_run_minutes = MIN_RUN_MINUTES[hot_water_type]
+        self.plans_on_off = self.auto_control # Plan it as only on or off (see MPC._build_on_off_problem)
+        self.schedule_fixed = False # True when the plan has the heater following an on/off schedule
         self.plan_valid = False # False when the tank couldn't be read for the plan
         self.target_on: bool | None = None # What the plan wants now. None leaves the switch alone.
         self.target_time = 0.0
@@ -268,6 +274,12 @@ class HWLoad(OptionalLoad):
         self.sanitise_short = cp.Variable(nonneg=True, name=f"{self.name}_sanitise_short")
         self.p_max_limit_param = cp.Parameter(nonneg=True, name=f"{self.name}_p_max_limit")
         self.p_max_limit_param.value = 0.0
+        # Limits for each timestep, used to make the plan follow an on/off schedule
+        self.p_lower_param = cp.Parameter(n, nonneg=True, name=f"{self.name}_p_lower")
+        self.p_upper_param = cp.Parameter(n, nonneg=True, name=f"{self.name}_p_upper")
+        self.release_schedule()
+        self.on_now_param = cp.Parameter(nonneg=True, name=f"{self.name}_on_now") # 1 when the heater is on, so carrying on isn't another start
+        self.on_now_param.value = 0.0
 
         constraints = [
             self.hw_energy[0] == self.soc_init_param,
@@ -276,6 +288,8 @@ class HWLoad(OptionalLoad):
             self.hw_energy[1:] >= -self.below_min,
             self.hw_energy <= self.capacity_param + 0.001,
             self.p_hw <= self.p_max_limit_param,
+            self.p_hw >= self.p_lower_param,
+            self.p_hw <= self.p_upper_param,
             # Only solar gains can be spilled (not heat from the heater)
             self.solar_spill <= self.solar_gain_param,
             self.hw_energy + self.sanitise_short >= self.sanitise_energy_param - 0.001,
@@ -292,6 +306,42 @@ class HWLoad(OptionalLoad):
 
         return constraints, objective_term, self.p_hw
 
+    def build_on_off(self, mpc):
+        """Extra constraints and cost that only let the heater be off or at full power, in blocks of its minimum run time."""
+        n, dt = int(mpc.N_5min), mpc.dt_5min
+        block_slots = int(np.ceil(self.min_run_minutes / 60 / dt - 1e-6))
+        blocks = min(int(round(ON_OFF_HOURS / dt)), n) // block_slots
+        self.on_off_slots = blocks * block_slots
+        self.heater_on = cp.Variable(blocks, boolean=True, name=f"{self.name}_on")
+        starts = cp.Variable(blocks, nonneg=True, name=f"{self.name}_starts")
+        slot_to_block = np.kron(np.eye(blocks), np.ones((block_slots, 1)))
+        constraints = [
+            self.p_hw[:self.on_off_slots] == self.p_max_limit_param * (slot_to_block @ self.heater_on),
+            starts[0] >= self.heater_on[0] - self.on_now_param,
+            starts[1:] >= self.heater_on[1:] - self.heater_on[:-1],
+        ]
+        return constraints, START_COST * cp.sum(starts)
+
+    def on_off_schedule(self) -> np.ndarray:
+        """Whether the heater is on in each timestep of the on/off schedule that was just solved."""
+        return np.repeat(np.asarray(self.heater_on.value) > 0.5, self.on_off_slots // self.heater_on.size)
+
+    def release_schedule(self) -> None:
+        """Let the plan use any power up to the heater's rated power."""
+        n = self.p_lower_param.size
+        self.p_lower_param.value = np.zeros(n)
+        self.p_upper_param.value = np.full(n, float(self.p_max_limit_param.value))
+        self.schedule_fixed = False
+
+    def fix_schedule(self, on: np.ndarray) -> None:
+        """Make the plan follow an on/off schedule. Any power can be used after it ends."""
+        rated_kw = float(self.p_max_limit_param.value)
+        lower, upper = np.zeros(self.p_lower_param.size), np.full(self.p_lower_param.size, rated_kw)
+        lower[:len(on)] = np.where(on, max(rated_kw - 0.002, 0.0), 0.0) # Tiny range, as solvers struggle with none
+        upper[:len(on)] = np.where(on, rated_kw, 0.002)
+        self.p_lower_param.value, self.p_upper_param.value = lower, upper
+        self.schedule_fixed = True
+
     def disable_load(self, mpc):
         """Sets internal CVXPY parameters to neutral values to effectively remove the load from optimization."""
         n = int(mpc.N_5min)
@@ -299,6 +349,7 @@ class HWLoad(OptionalLoad):
         self.soc_init_param.value = float(getattr(self, 'current_charge_kwh', 0.0) or 0.0)
         self.capacity_param.value = max(float(self.capacity_kwh), 0.001)
         self.p_max_limit_param.value = 0.0
+        self.release_schedule()
         self.draw_forecast_param.value = np.zeros(n)
         self.solar_gain_param.value = np.zeros(n)
         self.sanitise_energy_param.value = np.zeros(n + 1)
@@ -310,6 +361,8 @@ class HWLoad(OptionalLoad):
         self.soc_init_param.value = float(self.current_charge_kwh)
         self.capacity_param.value = float(self.capacity_kwh)
         self.p_max_limit_param.value = float(self.max_charge_power_limit or DEFAULT_MAX_POWER_KW)
+        self.release_schedule()
+        self.on_now_param.value = float(bool(self.switch_on))
         
         # Model thermal draw (usage + losses, less any solar gains) based on historical temperature deltas
         hot_water_delta_forecast = self.forecast_level_delta(time_index)
@@ -404,8 +457,14 @@ class HWLoad(OptionalLoad):
             logger.warning(f"Couldn't send the sanitisation notification. Error: {e}")
 
     def _plan_switch(self, plan_kw: np.ndarray, dt: float) -> np.ndarray:
-        """Work out when to switch the heater on to follow the plan, and set what it should be doing now."""
+        """Work out when to switch the heater on to follow the plan, and set what it should be doing now. Returns the power (kW) in each timestep."""
         rated_kw = float(self.p_max_limit_param.value)
+        if self.schedule_fixed:
+            on_now = plan_kw[0] > rated_kw / 2 or self.sanitise_heating_slots > 0
+            self.target_on, self.target_time = bool(on_now), time.time()
+            return np.round(plan_kw, 2)
+
+        # The on/off schedule couldn't be solved, so work one out from the average power
         min_run_slots = int(np.ceil(self.min_run_minutes / 60 / dt - 1e-6))
         schedule = on_off_schedule(plan_kw, rated_kw, dt, min_run_slots, on_now=bool(self.switch_on))
 
@@ -419,7 +478,7 @@ class HWLoad(OptionalLoad):
         schedule[:self.sanitise_heating_slots] = True
         self.target_on = bool(schedule[0]) if self.plan_valid else None
         self.target_time = time.time()
-        return schedule
+        return np.where(schedule, round(rated_kw, 2), 0.0)
 
     def update_control(self) -> None:
         """Switch the heater to follow the plan. Called every main loop while the main Automatic Control switch is on."""
@@ -473,8 +532,7 @@ class HWLoad(OptionalLoad):
 
         power = p_res
         if self.auto_control:
-            rated_kw = round(float(self.p_max_limit_param.value), 2)
-            power = [rated_kw if on else 0.0 for on in self._plan_switch(p_hw, dt)]
+            power = self._plan_switch(p_hw, dt).tolist()
 
         return {
             "raw_power": p_res,

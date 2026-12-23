@@ -484,6 +484,28 @@ class EVLoad(OptionalLoad):
         else:
             self.is_plugged_in = True  # Fallback to always connected
 
+    def plan_notice(self) -> dict[str, str] | None:
+        """Tell the user when the EV isn't plugged in, as that's usually why no charging is planned."""
+        if self.is_plugged_in:
+            return None
+
+        name = f"Guest EV ({self.name} charger)" if self._is_guest_mode() else self.name
+        if self.plugged_in_availability is not None:
+            effect = "Charging is only planned for times it's forecast to be plugged in."
+        else:
+            effect = "Charging won't be planned until it's plugged in. The plan updates every 5 minutes."
+
+        entity_id = self.charger.plugged_in_history_entity_id()
+        if not entity_id:
+            return {"label": "Unplugged", "message": f"{name} is treated as unplugged because no plugged in entity is set. {effect}"}
+        try:
+            state = str((self.ha.get_state(entity_id) or {}).get("state", "")).strip().lower()
+        except Exception:
+            state = "unavailable"
+        if state in self.charger.NO_DATA_STATES:
+            return {"label": "Unavailable", "message": f"{name} is treated as unplugged because '{entity_id}' is {state or 'unavailable'}. {effect}"}
+        return {"label": "Unplugged", "message": f"{name} is not plugged in. {effect}"}
+
     def build_ev_min_soc_constraint(self, target_soc, p_max_arr, mpc):
         target_soc = max(min(target_soc, self.capacity_kwh), 0.0)
         ev_soc_min_required_arr = [min(self.current_ev_soc_kWh + i*p_max_arr[i]*0.95 * mpc.dt_5min, target_soc) for i in range(int(mpc.N_5min))] *np.ones(int(mpc.N_5min), dtype=float) # Force minimum SOC constraint based on max charge rate but allow a slight reductuion to ensure feasibility

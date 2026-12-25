@@ -97,6 +97,15 @@ def bin_data(
         
         # Interpolation
         values = [b.avg_state for b in binned_history]
+        if interpolation_method == "step":
+            # Hold the last reading through empty bins, not the last bin's average. Otherwise a load switching off part way
+            # through a bin looks like it keeps running at that average until its next reading, which can be days later.
+            last_reading = None
+            for j, interval in enumerate(binned_history):
+                if interval.states:
+                    last_reading = interval.states[-1]
+                elif last_reading is not None:
+                    values[j] = last_reading
         values = interpolate_values(values, method=interpolation_method)  
         for i, interval in enumerate(binned_history):
             interval.avg_state = round(values[i], 2)
@@ -120,6 +129,16 @@ def bin_data(
     #    print(avg_day[i].states)       
 
     return binned_history
+
+def power_history_unavailable_as_zero(history: list[Any]) -> list[Any]:
+    """
+    Treat unavailable/unknown readings (state None) in a power history as 0 kW. Many chargers and devices go unavailable
+    when idle; dropping those readings instead would carry the last (e.g. charging) power forward until the next reading.
+    """
+    for h in history:
+        if h.state is None:
+            h.state = 0.0
+    return history
 
 def interpolate_values(values: List[Optional[float]], method: str = "linear") -> List[float]:
     """Interpolate missing numeric values while preserving the list length."""

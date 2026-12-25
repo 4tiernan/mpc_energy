@@ -2,6 +2,7 @@ import streamlit as st
 import config_manager
 from web_dashboard.common import render_sidebar
 import migration
+import const
 
 st.set_page_config(page_title="General Configuration", layout="wide", initial_sidebar_state="collapsed")
 render_sidebar()
@@ -38,7 +39,13 @@ with st.form("general_settings"):
         help="Set this to the HA entity ID of a device you want to receive notifications on for spikes in feed in price, e.g. a mobile phone (notify.mobile_app_pixel_10_pro). (Leave blank to not receive notifications)"
     )
     notif_options = ["none", "price_spike_warning", "error_warning", "both"]
-    notification_option = st.selectbox("Notification Types", notif_options, index=notif_options.index(config.get("notification_target_option", "none")))
+    notification_option = st.selectbox(
+        "Notification Types",
+        notif_options,
+        index=notif_options.index(config.get("notification_target_option", "none")),
+        help=f"Error warnings are only sent when {const.ERROR_NOTIFICATION_MIN_COUNT} or more errors occur within {const.ERROR_NOTIFICATION_WINDOW_S//60} minutes, so one-off glitches (e.g. the plant dropping out for a second) don't trigger a notification. The Home Assistant persistent notification follows the same rule."
+    )
+    st.caption(f"ℹ️ Error notifications are only sent after {const.ERROR_NOTIFICATION_MIN_COUNT} or more errors within {const.ERROR_NOTIFICATION_WINDOW_S//60} minutes. Single, short-lived errors are logged but not notified.")
 
     submitted = st.form_submit_button("Save General Configuration")
     if submitted:

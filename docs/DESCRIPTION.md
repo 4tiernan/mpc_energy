@@ -23,7 +23,7 @@ This document lists:
 | Alive Time | `s` | App uptime in seconds. |
 | Working Mode | — | Current operating mode string. |
 | System State | — | Compact summary string: mode, grid flow (with E or I for export or import), price and daily profit. |
-| Effective Price | `c/kWh` | Current effective cost of using electricity at this moment, use this value to control automations. <br>I.E. Charge the EV if the price is < 10 c/kWh. |
+| Effective Price | `c/kWh` | Cost per kWh of running an extra 1 kW load for the next hour: the profit lost over the whole 7 day plan, plus the extra battery wear and demand charge. Use this value to control automations. <br>I.E. Charge the EV if the price is < 10 c/kWh. Use a higher price to turn off than to turn on, as the load itself can change the price. |
 | Feed In Price | `c/kWh` | Current Amber feed-in price. |
 | General Price | `c/kWh` | Current Amber import/general price. |
 | Remaining API Calls | `calls` | Amber API remaining call count. |
@@ -32,7 +32,10 @@ This document lists:
 | Export Profits Today | `$` | Accumulated export profit today. |
 | Net Profits Today | `$` | Net daily profit. (Negative indicates a net cost, excludes daily usage and Amber fees)|
 | Profit Remaining Today | `$` | MPC forecast additional profit remaining for current day. |
-| Profit Tomorrow | `$` | MPC forecast profit for tomorrow. |
+| Profit Tomorrow | `$` | MPC forecast profit for tomorrow. Attributes `day_3_profit` to `day_7_profit` (with `day_N_date`) give the forecast profit for days 3 to 7, where today is day 1. |
+| Excess Solar Remaining Today | `kWh` | Solar left in today's plan that isn't used on site (planned curtailment plus solar export, excluding battery export). Useful for deciding when to run extra loads. See [What counts as excess solar](#what-counts-as-excess-solar). |
+| Excess Solar Tomorrow | `kWh` | Planned excess solar for tomorrow. |
+| Excess Solar Day After Tomorrow | `kWh` | Planned excess solar for the day after tomorrow. |
 | kWh Discharged | `kWh` | Energy required to charge to full. |
 | kWh Remaining | `kWh` | Available stored energy (backup energy excluded). |
 | kWh Required Overnight | `kWh` | Estimated overnight energy requirement (with inflation). |
@@ -52,6 +55,31 @@ These are MQTT-discovered controls and are still relevant when auditing MQTT ent
 - **Select:** `Energy Controller` with options `MPC`, `Safe Mode`.
 - **Select:** `Control Mode Override` allows you to manually override the control mode, (this will be set back to disabled once the override has finished).
 - **Select:** `Control Mode Override Duration` sets the duration of the control mode override to 5, 15, 30 or 60 minutes or until the relevant price changes.
+- **Select:** `<EV name> Charge Override` (one per EV load) manually overrides the EV charger: `Full Power`, `Min Power`, `Excess Solar` (charges only from solar that would otherwise be exported, starting once there's enough for the charger's minimum power) or `Off`. It's set back to `Disabled` when the override finishes or the EV is unplugged, and only acts while `Automatic Control` is on.
+- **Select:** `<EV name> Charge Override Duration` sets the duration of the EV charge override, from 15 minutes to 12 hours, or until the EV is unplugged.
+---
+
+## What counts as excess solar
+
+The three **Excess Solar** sensors show the forecast solar left over once the MPC plan has used what it needs. This is energy you could use for something extra without taking it from anything already planned.
+
+**Included in excess solar:**
+- Solar the plan exports to the grid, even if you're paid for it.
+- Solar the plan curtails (turns down), e.g. when feed in prices are negative or the export limit is reached.
+
+**Not included (already taken out):**
+- Forecast household load, including the 20% safety margin added to the load forecast.
+- Solar planned to charge the home battery.
+- Planned EV charging and any other optional loads the MPC schedules (hot water and timed loads).
+- Energy exported from the home battery.
+
+**EV charging is only taken out when the plan expects to charge the EV:**
+- **Plugged in:** planned charging is taken out. Without Plugged In Forecasting, the plan assumes the EV stays plugged in.
+- **Not plugged in, Plugged In Forecasting off:** no EV charging is planned, so solar the EV could have used counts as excess.
+- **Plugged In Forecasting on:** charging is only planned, and taken out, for times the EV is expected to be plugged in.
+- **EV mode set to `Charging Disabled`:** no EV charging is planned, so nothing is taken out for it.
+
+The values change as the solar forecast, prices and plan update. Today's value only covers the rest of the day.
 
 ---
 

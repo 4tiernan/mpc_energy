@@ -1,3 +1,52 @@
+## 1.0.0
+* <font color="red">**Breaking:**</font> Increased the MPC forecast horizon from 72 hours to 7 days. Enable the Solcast `Forecast Day 5`, `Forecast Day 6` and `Forecast Day 7` entities in Home Assistant before updating; MPC Energy won't start without them. They're filled in on the Solar Forecast Configuration page automatically once found.
+* Household load forecast now learns each day of the week separately, from up to 4 weeks of history (previously the last 3 days averaged). Home Assistant keeps 10 days of history by default; <font color="red">increase the recorder's `purge_keep_days` to 28 or more for the best forecast</font>.
+* MPC Energy now reads the recorder's `purge_keep_days` from your Home Assistant configuration (read only) and shows a Home Assistant notification if it's less than 28 days.
+* MPC now follows semantic versioning (MAJOR.MINOR.DEV)
+    * MAJOR changes come with breaking changes or significant usage changes. 
+    * MINOR changes are backwards compatible new features, functionalities and bug fixes. 
+    * DEV changes are reserved for the dev branch and are not part of the main releases.
+* Added Guest Solar Smart and Guest Force On EV charging modes for charging visitors' EVs.
+* Fixed SigEnergy charger repeatedly trying to start charging when the EV won't charge.
+* Reduced EV charger rate limiting log spam.
+* Fixed Generic Binary charger never charging when no plugged in entity is configured.
+* Fixed EV SOC drain forecast overestimating losses after charging away from home or SOC sensor glitches.
+* Added EV Charge Override to set an EV charger to Full Power, Min Power, Excess Solar or Off for a selected time.
+* Fixed SigEnergy live grid power ignoring the "- Import, + Export" sign convention.
+* Added EV Plugged In Forecasting, which learns the weekly plugged in pattern so the EV is charged enough to stay above its minimum SOC while away.
+* EV SOC drain forecast now learns each day of the week separately, from 4 weeks of history.
+* Added the plugged in forecast and day of the week drain profile to the Opt Load Debugger page.
+* Added `Excess Solar Remaining Today`, `Excess Solar Tomorrow` and `Excess Solar Day After Tomorrow` sensors showing the planned solar that isn't used on site.
+* Fixed optional load loss profiles counting days before Home Assistant's history starts as days with no losses.
+* Fixed optional load power history treating unavailable readings as the last power reading, which could count long idle periods as charging (hiding EV usage from the drain forecast) and overstate charged energy.
+* Fixed optional loads appearing to keep running long after they switched off, which hid EV driving from the drain forecast, overstated charged energy and took too much out of the household load forecast.
+* Fixed optional load power not being removed from the household load forecast on days the load finished before midday.
+* Fixed simultaneous import and export errors and slow solves when an EV charge target couldn't be met, and stopped the plan trying to meet EV charge targets or draining the EV below empty while it's unplugged and ignored.
+* Fixed issue when house load went below 50w causing planning errors.
+* Error notifications now only fire when 3 or more errors occour within 10 mintues to stop random errors. 
+* Removed unnessesary import and export limitations to reduce wasted excess solar power. 
+* Added switch to turn off control mode shadings in MPC plot.
+* Added a Days to Show selector to the MPC plot (1, 2, 3 or 7 days).
+* Replaced the Profit Tomorrow figure on the dashboard with a table of the forecast profit for each day of the plan.
+* Added `day_3_profit` to `day_7_profit` attributes (and their dates) to the Profit Tomorrow sensor.
+* Added the Load Energy page (replacing the Load Debugger) showing each day's household energy use, day of the week averages and the forecast load profile.
+* Renamed the Opt Load Debugger page to Opt Load Energy and added each day's energy use and day of the week averages.
+* Effective Price is now the cost of running an extra 1 kW load for the next hour, found by solving the plan again with that load, instead of the price of the next grid interaction. It includes battery wear and demand charges.
+* Added a Hot Water System Type setting (Conventional Electric, Heat Pump or Solar with Electric Booster). Only solar tanks are forecast to heat up on their own, and heat pumps use a COP setting. <font color="red">Existing hot water loads are treated as Conventional Electric until changed on the Optional Loads page</font>.
+* Solar hot water heating is now forecast from each day's solar production forecast, learned by comparing past solar forecasts with how much the tank heated up on those days.
+* Added Hot Water Automatic Control (off by default) and a Heater Switch to hot water loads, so MPC Energy can turn the heater on and off. The next 24 hours are planned as full power on/off runs, with the battery, EV and grid planned around them.
+* Added Weekly Sanitisation to hot water loads, which heats the tank to a chosen temperature (65°C or more) at least once a week at the cheapest or sunniest time. It's turned on by default with Hot Water Automatic Control.
+* The dashboard now says when an optional load is unplugged or unavailable, so it's clear why it isn't in the plan.
+* Hot water forecasts are now built during startup, rather than delaying the first plan.
+* History requests to Home Assistant no longer include attributes, to make them faster.
+* Changed the main solver from ECOS to CLARABEL, which is faster and stops the frequent "ECOS returned optimal_inaccurate" warnings with an EV load.
+* Fixed the hot water Rated Power setting being ignored, with 3.6 kW always used instead.
+* Fixed the hot water forecast overestimating heat losses, by taking the heater's energy out of the temperature history instead of ignoring the times it was heating.
+* Fixed the hot water forecast treating a heater with a power sensor in W as always heating if it used any standby power.
+* Fixed the hot water power unit defaulting to W for new loads.
+* Fixed a hot water tank below its Min Tank Temp being planned and plotted as if it was at the minimum, so it wasn't heated back up. It's now heated straight away.
+* Optional loads now have required fields (marked *), and can't be saved until they're filled in with valid values.
+
 ## 0.10.0
 * Changed Generic TOU retailer to native 5 minute time windows.
 * Added support for new flow pricing.

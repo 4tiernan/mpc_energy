@@ -9,9 +9,10 @@ import time
 import datetime
 import traceback
 import const
-from exceptions import MPCEnergyError
+from exceptions import MPCEnergyError, HAAPIError
 import loads.optional_loads
 import config_manager
+import recorder_check
 import json
 import os
 from plants.plant_manager import load_plant_config
@@ -153,13 +154,24 @@ def send_mobile_notification(title: str, message: str, channel: str | None = Non
         logger.error(f"Failed to send mobile notification. This likely means that the notification target is incorrect. Check the notification target and try again. Error sending notification: {notification_error}")
 
 last_error_mobile_notification_timestamp = 0
+
+recent_error_timestamps = []
+
 def PrintError(e: Exception) -> None:
-    """Log a runtime error and emit a Home Assistant persistent notification if available."""
-    global last_error_mobile_notification_timestamp
+    """Log a runtime error, and notify via Home Assistant if errors are recurring."""
+    global last_error_mobile_notification_timestamp, recent_error_timestamps
     logger.error(f"Exception occoured: {e}")
     if(not isinstance(e, MPCEnergyError)):
         traceback.print_exc() # Prints the full traceback to the console for unexpected errors
-    
+
+    now = time.time()
+    recent_error_timestamps = [t for t in recent_error_timestamps if now - t <= const.ERROR_NOTIFICATION_WINDOW_S]
+    recent_error_timestamps.append(now)
+    error_count = len(recent_error_timestamps)
+    if error_count < const.ERROR_NOTIFICATION_MIN_COUNT:
+        logger.info(f"Error {error_count}/{const.ERROR_NOTIFICATION_MIN_COUNT} within {const.ERROR_NOTIFICATION_WINDOW_S//60} minutes; notifications are only sent for repeated errors.")
+        return
+
     # If Home Assistant API object isn't initialized yet, we can't send HA notifications
     if ha is None:
         return
@@ -167,11 +179,11 @@ def PrintError(e: Exception) -> None:
     try:
         ha.create_persistent_notification(
             title="MPC Energy Error",
-            message=f"An error occurred: {e}. Check the MPC Energy Log for details."
+            message=f"{error_count} errors occurred in the last {const.ERROR_NOTIFICATION_WINDOW_S//60} minutes. Latest: {e}. Check the MPC Energy Log for details."
         )
-        if(config_manager.notification_target_option in ["error_warning", "both"] and config_manager.notification_target != "" and time.time() - last_error_mobile_notification_timestamp > 60*60): # If the user has selected to receive error warnings and it's been more than 60 minutes since the last error notification, send a new one
+        if(config_manager.notification_target_option in ["error_warning", "both"] and config_manager.notification_target != "" and time.time() - last_error_mobile_notification_timestamp > const.ERROR_MOBILE_NOTIFICATION_COOLDOWN_S): # If the user has selected to receive error warnings and it's been more than 60 minutes since the last error notification, send a new one
             last_error_mobile_notification_timestamp = time.time()
-            send_mobile_notification(title="MPC Energy Error", message=f"An error occurred: {e}. Check the MPC Energy Log for details.", channel="mpc_energy_error_warnings")
+            send_mobile_notification(title="MPC Energy Error", message=f"{error_count} errors occurred in the last {const.ERROR_NOTIFICATION_WINDOW_S//60} minutes. Latest: {e}. Check the MPC Energy Log for details.", channel="mpc_energy_error_warnings")
             
 
     except Exception as notification_error:
@@ -196,6 +208,59 @@ def FailSafe(e: Exception) -> None:
         time.sleep(1)    
         
 
+def check_solcast_day_entities(ha) -> None:
+    """Check the Solcast day 5-7 entities can be read, and stop if they can't.
+
+    An entity entered on the Solar Forecast Configuration page is checked as is. An empty one is worked out from the
+    day 4 entity by changing the day number, checked, and only saved to the config (so it shows on the page) once it
+    passes. The 7 day MPC horizon needs all three. If Home Assistant can't be reached, raise so startup retries instead.
+    """
+    day_4 = config_manager.solcast_forecast_day_4_entity_id
+    problems = []
+    tested_good = {}
+    for day in (5, 6, 7):
+        key = f"solcast_forecast_day_{day}_entity_id"
+        configured = getattr(config_manager, key)
+        entity_id = configured or config_manager.derive_solcast_day_entity_id(day)
+        if entity_id is None:
+            problems.append(f"Day {day}: not set, and couldn't be worked out because the Day 4 entity '{day_4}' doesn't contain 'day_4'")
+            continue
+        source = "entered on the Solar Forecast Configuration page" if configured else "worked out from the Day 4 entity"
+        try:
+            state = ha.get_state(entity_id)
+        except Exception as e:
+            if not ha.check_api_running():
+                raise HAAPIError(f"Home Assistant API is not reachable, couldn't check the Solcast Day {day} entity '{entity_id}'.") from e
+            problems.append(f"Day {day}: '{entity_id}' ({source}) was not found in Home Assistant")
+            continue
+        if not isinstance(state, dict) or "detailedForecast" not in (state.get("attributes") or {}):
+            problems.append(f"Day {day}: '{entity_id}' ({source}) has no 'detailedForecast' attribute")
+            continue
+        if not configured:
+            tested_good[key] = entity_id
+
+    if tested_good:
+        # Save the entities that passed so they show on the Solar Forecast Configuration page
+        config_manager.save_local_config(tested_good)
+        for key, entity_id in tested_good.items():
+            setattr(config_manager, key, entity_id)
+        logger.info(f"Found and saved the Solcast forecast entities: {', '.join(tested_good.values())}")
+
+    if not problems:
+        return
+
+    logger.error(
+        "MPC Energy plans 7 days ahead and needs the Solcast Forecast Day 5, 6 and 7 entities, but couldn't read them:\n  - "
+        + "\n  - ".join(problems)
+        + "\nTo fix this: in Home Assistant go to Settings > Devices & Services > Solcast PV Forecast, open the entities list, "
+        "enable 'Forecast Day 5', 'Forecast Day 6' and 'Forecast Day 7' (they're disabled by default) and wait a minute for them to update. "
+        "Then on the 'Solar Forecast Configuration' page either enter the Day 5, 6 and 7 entities, or leave them empty to have them "
+        f"worked out from your Day 4 entity ('{day_4}'), and restart MPC Energy."
+    )
+    while True:
+        handle_restart()
+        time.sleep(1)
+
 while(started == False):
     try:
         from MPC import MPC
@@ -214,6 +279,9 @@ while(started == False):
             base_url=const.HA_API_URL,
             token=const.HA_TOKEN,
         )
+
+        check_solcast_day_entities(ha)
+        recorder_check.check_recorder_history(ha, required_days=const.LOAD_FORECAST_HISTORY_DAYS)
 
         opt_loads = loads.optional_loads.load_optional_load_instances(ha, ha.local_tz, ha_mqtt)
 
@@ -273,6 +341,9 @@ while(started == False):
             override_manager=control_mode_override_manager,
         ) 
 
+        for opt_load in opt_loads:
+            opt_load.prepare_forecast()
+
         started = True
     except Exception as e:
         FailSafe(e)
@@ -296,7 +367,23 @@ def set_sensor_if_changed(sensor: object, value: object) -> None:
     cache_key = id(sensor)
     if sensor_state_cache.get(cache_key) != value:
         sensor.set_state(value)
-        sensor_state_cache[cache_key] = value   
+        sensor_state_cache[cache_key] = value
+
+def set_attributes_if_changed(sensor: object, attributes: dict) -> None:
+    """Set a sensor's attributes only when they differ from the last ones sent."""
+    cache_key = (id(sensor), "attributes")
+    if sensor_state_cache.get(cache_key) != attributes:
+        sensor.set_attributes(attributes)
+        sensor_state_cache[cache_key] = attributes
+
+def profit_forecast_attributes(daily_profit_forecast: list) -> dict:
+    """Profit forecast for days 3 to 7 of the plan (today is day 1), as Profit Tomorrow sensor attributes."""
+    attributes = {}
+    for day_number, day in enumerate(daily_profit_forecast, start=1):
+        if 3 <= day_number <= 7:
+            attributes[f"day_{day_number}_date"] = day["date"]
+            attributes[f"day_{day_number}_profit"] = day["profit"]
+    return attributes
 
 # Update HA MQTT sensors
 def update_sensors(price_data: object) -> None:
@@ -320,6 +407,10 @@ def update_sensors(price_data: object) -> None:
     set_sensor_if_changed(ha_mqtt.net_profit_sensor, round(plant.daily_net_profit, 2))
     set_sensor_if_changed(ha_mqtt.profit_remaining_today_sensor, round(mpc.profit_remaining_today, 2))
     set_sensor_if_changed(ha_mqtt.profit_tomorrow_sensor, round(mpc.profit_tomorrow, 2))
+    set_attributes_if_changed(ha_mqtt.profit_tomorrow_sensor, profit_forecast_attributes(mpc.daily_profit_forecast))
+    set_sensor_if_changed(ha_mqtt.excess_solar_today_sensor, mpc.excess_solar_kwh[0])
+    set_sensor_if_changed(ha_mqtt.excess_solar_tomorrow_sensor, mpc.excess_solar_kwh[1])
+    set_sensor_if_changed(ha_mqtt.excess_solar_day_after_sensor, mpc.excess_solar_kwh[2])
     
 
     if(plant.grid_power < 0):
@@ -344,7 +435,7 @@ def check_for_spike(price_data: object) -> None:
     global last_spike_warning_timestamp, spike_found_timestamp
     max_price = -99999
     spike_index = None
-    if(time.time() - last_spike_warning_timestamp > 60*60): # If it's been more than 60 minutes since the last spike warning, check for new ones
+    if(time.time() - last_spike_warning_timestamp > const.SPIKE_WARNING_COOLDOWN_S): # If it's been more than 60 minutes since the last spike warning, check for new ones
         for i, feedIn in enumerate(price_data.feedIn_extrapolated_forecast[0:(1*(60//5))]): # Only check for spikes in the next hour
             rounded_price = round(feedIn)
             if(rounded_price > max_price):
@@ -360,7 +451,7 @@ def check_for_spike(price_data: object) -> None:
             if(spike_found_timestamp == 0): # If we haven't already recorded the time that the spike was found, do so now to start the 9 minute timer
                 spike_found_timestamp = time.time()
 
-            if(time.time() - spike_found_timestamp > 9*60): # If the spike has been present in the forecast for over 9 minutes, notify
+            if(time.time() - spike_found_timestamp > const.SPIKE_PERSISTENCE_BEFORE_NOTIFY_S): # If the spike has been present in the forecast for over 9 minutes, notify
                 last_spike_warning_timestamp = time.time()
 
                 spike_message = f"Feed in price spike forecasted! Upcoming feed in price is {max_price} c/kWh and will occur at {spike_time_24h}."
@@ -381,6 +472,9 @@ def run_controller(price_update: bool = False) -> None:
     global automatic_control, last_control_mode, price_data
     # If Auto control has been TURNED on, print a msg and reset flag
     selected_controller = ha_mqtt.energy_controller_selector.state
+
+    if price_data is not None:
+        plant.feed_in_price = price_data.feedIn_price # Lets the plant decide whether excess solar can be exported in each control mode
 
     if(ha_mqtt.automatic_control_switch.state == True):
         if(control_mode_override_manager.run(price_data)): # If the user selects manual control, don't allow another controller to run.
@@ -527,8 +621,10 @@ def main_loop_code() -> None:
     run_controller() # Run the selected controller 
     if(ha_mqtt.automatic_control_switch.state == True):
         for opt_load in opt_loads:
+            opt_load.update_control()
             if(opt_load.load_type == "ev" and opt_load.charger is not None):
                 try:
+                    opt_load.run_override(plant) # Apply any manual charge override before the charger acts on its target
                     opt_load.charger.update() # Update the charger state and keep track of wheather a car is currently plugged in or not to feed into the optional load logic and MPC planning
                 except Exception as e:
                     # Rate limit error logging for charger updates to once every 10 minutes to avoid log spam

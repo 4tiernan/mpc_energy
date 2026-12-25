@@ -30,6 +30,11 @@ Click the 'Generate a new Token' button, give it a name and take note of the API
 ##### You will need to enable the following entities in the Solcast Integration:
 * Forecast Day 3
 * Forecast Day 4
+* Forecast Day 5
+* Forecast Day 6
+* Forecast Day 7
+
+If the Day 5, 6 and 7 entities are left empty on the Solar Forecast Configuration page, MPC Energy works them out by changing the day number in your Day 4 entity, and fills them in on that page once it has checked them in Home Assistant. It won't start until it can read all three.
 
 #### Flow-Power-HA Integration (HACS)(If using flow power):
 * Follow Instructions Provided [here](https://github.com/bolagnaise/Flow-Power-HA).
@@ -38,6 +43,13 @@ Click the 'Generate a new Token' button, give it a name and take note of the API
 
 #### Home Assistant MQTT Integration and Mosquitto Broker App: <br>
 * Setup the [MQTT](https://www.home-assistant.io/integrations/mqtt) integration and the **required mosquito broker app**. Keep the MQTT login details handy to enter into the app config.
+
+#### Home Assistant Recorder History (Recommended):<br>
+* The load and EV forecasts learn each day of the week from up to 4 weeks of history, but Home Assistant only keeps 10 days by default. For the best forecasts, add this to your `configuration.yaml` and restart Home Assistant:
+```yaml
+recorder:
+  purge_keep_days: 28
+```
 
 #### Sigenergy (HACS):<br>
 * Setup the [Sigenergy](https://github.com/TypQxQ/Sigenergy-Local-Modbus?tab=readme-ov-file) integration.

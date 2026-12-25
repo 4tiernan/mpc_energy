@@ -9,13 +9,20 @@ st.title("☀️ Solar Forecast Configuration")
 
 config = config_manager.load_config()
 
-st.info("Ensure the Solcast integration is installed and entities are enabled (including Day 3 and Day 4).")
+st.info("Ensure the Solcast integration is installed and the Forecast Day 3 to Day 7 entities are enabled. MPC Energy plans 7 days ahead. Leave Day 5, 6 and 7 empty to have them worked out from the Day 4 entity: they're filled in here on startup once they've been checked in Home Assistant.")
 
 new_config = {}
 new_config["solcast_forecast_today_entity_id"] = st.text_input("Today's Forecast Entity", value=config.get("solcast_forecast_today_entity_id", "sensor.solcast_pv_forecast_forecast_today"))
 new_config["solcast_forecast_tomorrow_entity_id"] = st.text_input("Tomorrow's Forecast Entity", value=config.get("solcast_forecast_tomorrow_entity_id", "sensor.solcast_pv_forecast_forecast_tomorrow"))
 new_config["solcast_forecast_day_3_entity_id"] = st.text_input("Day 3 Forecast Entity", value=config.get("solcast_forecast_day_3_entity_id", "sensor.solcast_pv_forecast_forecast_day_3"))
 new_config["solcast_forecast_day_4_entity_id"] = st.text_input("Day 4 Forecast Entity", value=config.get("solcast_forecast_day_4_entity_id", "sensor.solcast_pv_forecast_forecast_day_4"))
+for day in (5, 6, 7):
+    key = f"solcast_forecast_day_{day}_entity_id"
+    new_config[key] = st.text_input(
+        f"Day {day} Forecast Entity",
+        value=config.get(key, "") or "",
+        placeholder="Filled in on startup from the Day 4 entity once checked",
+    ).strip()
 new_config["solcast_solar_kwh_remaining_today_entity_id"] = st.text_input("Remaining Today Entity", value=config.get("solcast_solar_kwh_remaining_today_entity_id", "sensor.solcast_pv_forecast_forecast_remaining_today"))
 new_config["solcast_solar_power_this_hour_entity_id"] = st.text_input("Power This Hour Entity", value=config.get("solcast_solar_power_this_hour_entity_id", "sensor.solcast_pv_forecast_forecast_this_hour"))
 

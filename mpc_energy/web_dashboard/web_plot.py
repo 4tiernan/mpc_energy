@@ -69,6 +69,80 @@ def get_segment_width(start_x: Any, end_x: Any) -> float:
 
 
 
+def render_daily_profit_table(st: Any, daily_profit_forecast: Sequence[dict[str, Any]]) -> None:
+    """
+    Show the MPC's forecast profit for each coming day (tomorrow onwards) as a row of compact cells, with the total.
+    Today's remaining profit is already shown above in large font, so it's left out.
+    """
+    coming_days = list(daily_profit_forecast)[1:]
+    if not coming_days:
+        return
+
+    def money(value: float) -> str:
+        return f"-${abs(value):.2f}" if value < 0 else f"${value:.2f}"
+
+    def cell(label: str, value: float, emphasise: bool = False) -> str:
+        colour = "#e53935" if value < 0 else "#43a047"
+        border = "border-left: 1px solid rgba(128, 128, 128, 0.35); padding-left: 1rem;" if emphasise else ""
+        return (
+            f"<div style='flex: 1; min-width: 5.5rem; {border}'>"
+            f"<div style='font-size: 0.8em; opacity: 0.65; white-space: nowrap;'>{label}</div>"
+            f"<div style='font-size: 1.15em; font-weight: 600; color: {colour};'>{money(value)}</div>"
+            f"</div>"
+        )
+
+    cells = []
+    for i, day in enumerate(coming_days):
+        date = datetime.date.fromisoformat(day["date"])
+        cells.append(cell("Tomorrow" if i == 0 else date.strftime("%a %d %b"), day["profit"]))
+    total = round(sum(day["profit"] for day in coming_days), 2)
+    cells.append(cell(f"Next {len(coming_days)} days", total, emphasise=True))
+
+    st.markdown(
+        "<div style='border: 1px solid rgba(128, 128, 128, 0.25); border-radius: 0.5rem; padding: 0.6rem 1rem; margin-bottom: 0.75rem;'>"
+        "<div style='font-size: 0.9em; font-weight: 600; margin-bottom: 0.35rem;'>Forecast Profit</div>"
+        f"<div style='display: flex; gap: 1rem; flex-wrap: wrap;'>{''.join(cells)}</div>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+def render_load_notices(st: Any, notices: dict[str, dict[str, str]]) -> None:
+    """Explain why any optional loads aren't planned normally, e.g. an unplugged EV or an unavailable sensor."""
+    for notice in notices.values():
+        if notice["label"] == "Unavailable":
+            st.warning(notice["message"], icon="⚠️")
+        else:
+            st.info(notice["message"], icon="🔌")
+
+def load_display_name(output: dict[str, Any], load_name: str) -> str:
+    """Name of an optional load for the plot legend, including its status when it isn't planned normally."""
+    name = output["optional_loads"][load_name].get("display_name", load_name)
+    notice = output.get("optional_load_notices", {}).get(load_name)
+    return f"{name} [{notice['label']}]" if notice else name
+
+DAYS_TO_SHOW_OPTIONS = [1, 2, 3, 7]
+DEFAULT_DAYS_TO_SHOW = 3
+
+def trim_output_to_hours(output: dict[str, Any], hours: float, step_minutes: int = 5) -> dict[str, Any]:
+    """Return a copy of the MPC output with every per-timestep list cut to the first `hours` of the plan.
+
+    Lists are N long (one per timestep) or N+1 (SOC style, with an end value); both keep their extra end value.
+    Trimming the data rather than zooming lets the y-axes scale to what's shown and keeps the plot fast.
+    """
+    n = len(output.get("time_index", []))
+    keep = min(n, int(hours * 60 // step_minutes))
+    if keep >= n:
+        return output
+
+    def trim(value: Any) -> Any:
+        if isinstance(value, list) and len(value) in (n, n + 1):
+            return value[:keep + (len(value) - n)]
+        if isinstance(value, dict):
+            return {k: trim(v) for k, v in value.items()}
+        return value
+
+    return {key: trim(value) for key, value in output.items()}
+
 def round_to_nearest_5min(dt: datetime.datetime) -> datetime.datetime:
     """Round a datetime down to the nearest 5-minute slot."""
     seconds = dt.minute * 60 + dt.second
@@ -120,7 +194,7 @@ def calculate_segment_energy_and_profit(
 def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
     """Render the MPC forecast dashboard, including runtime mode and profit summaries."""
 
-    col1, col2, col3, col4, col5, col6, col7 = st.columns(7)
+    col1, col2, col3, col5, col6, col7 = st.columns(6)
 
     col1.subheader("🔋 MPC Plan Dashboard")
 
@@ -140,11 +214,6 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
         value=f"${st.session_state.mpc_output['profit_remaining_today']:.2f}"
     )    
 
-    col4.metric(
-        label="Profit Tomorrow",
-        value=f"${st.session_state.mpc_output['profit_tomorrow']:.2f}"
-    )
-
     if(output["demand_tarrif"]):
         col5.metric(
             label="Peak Demand (During Demand Window)",
@@ -153,6 +222,27 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
 
     col6.write(f"<span style='font-size: 0.9em'><b>Operating Mode</b></span><br><span style='font-size: 0.9em'>{str(operating_mode)}</span>", unsafe_allow_html=True)
     col7.write(f"<span style='font-size: 0.9em'><b>Override Remaining</b></span><br><span style='font-size: 0.9em'>{'Active: ' + str(round(override_remaining/60, 1)) + ' min' if manual_override and override_remaining > 0 else 'Not active'}</span>", unsafe_allow_html=True)
+
+    render_daily_profit_table(st, output.get("daily_profit_forecast", []))
+    render_load_notices(st, output.get("optional_load_notices", {}))
+
+    toggle_col, days_col = st.columns([1, 2])
+    show_mode_shading = toggle_col.toggle(
+        "Show control mode shading",
+        value=True,
+        key="show_control_mode_shading", # Keyed so the choice persists across auto-refreshes
+        help="Shade the background of the plot with the planned control mode for each part of the MPC plan.",
+    )
+    days_to_show = days_col.segmented_control(
+        "Days to show",
+        options=DAYS_TO_SHOW_OPTIONS,
+        format_func=lambda d: f"{d} day" if d == 1 else f"{d} days",
+        default=DEFAULT_DAYS_TO_SHOW,
+        key="mpc_plot_days_to_show", # Keyed so the choice persists across auto-refreshes
+        label_visibility="collapsed",
+        help="How much of the MPC plan to plot. The plan always covers the full horizon.",
+    ) or DEFAULT_DAYS_TO_SHOW # None if the selected option is clicked again
+    output = trim_output_to_hours(output, days_to_show * 24)
 
     # -------------------------------
     # Extract limits safely
@@ -215,7 +305,7 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
     shapes.append(past_shape)
 
     # Merge contiguous control-mode regions to reduce DOM size / render time
-    for start_idx, end_idx_exclusive, mode in contiguous_segments(output["plan_modes"]):
+    for start_idx, end_idx_exclusive, mode in (contiguous_segments(output["plan_modes"]) if show_mode_shading else []):
         shapes.append(
             dict(
                 type="rect",
@@ -383,7 +473,7 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
                 fig.add_trace(go.Scatter(
                     x=time_index,
                     y=round_list(load_data["power"]),
-                    name=f"{load_name} Power (kW)",
+                    name=f"{load_display_name(output, load_name)} Power (kW)",
                     line=dict(width=2, shape="hv") # Color will be assigned by Plotly default
                 ), row=1, col=1, secondary_y=False)
     fig.add_trace(go.Scatter(
@@ -474,8 +564,19 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
                 fig.add_trace(go.Scatter(
                     x=time_index,
                     y=round_list(load_data["soc_percent"][:-1]),
-                    name=f"{load_name} SOC (%)",
+                    name=f"{load_display_name(output, load_name)} {load_data.get('soc_label', 'SOC (%)')}",
                     line=dict(shape="hv") # Color will be assigned by Plotly default
+                ), row=2, col=1, secondary_y=True)
+
+            if load_data.get("plugged_in_forecast"):
+                fig.add_trace(go.Scatter(
+                    x=time_index,
+                    y=load_data["plugged_in_forecast"],
+                    name=f"{load_display_name(output, load_name)} Plugged In (Forecast)",
+                    line=dict(shape="hv", width=0),
+                    fill="tozeroy",
+                    opacity=0.15,
+                    hovertemplate="%{y:.0f}%<extra></extra>",
                 ), row=2, col=1, secondary_y=True)
 
             if "temp_c" in load_data and load_data["temp_c"] is not None:
@@ -483,7 +584,7 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
                 fig.add_trace(go.Scatter(
                     x=time_index,
                     y=round_list(load_data["temp_c"][:-1]),
-                    name=f"{load_name} Temp (°C)",
+                    name=f"{load_display_name(output, load_name)} Temp (°C)",
                     line=dict(dash="dot", width=2),
                     hovertemplate="%{y:.1f} °C<extra></extra>"
                 ), row=2, col=1, secondary_y=True)

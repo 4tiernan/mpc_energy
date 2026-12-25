@@ -8,6 +8,8 @@ class SigEnergyACCharger(EVCharger):
     """
     EV Charger implementation for SigEnergy AC chargers.
     """
+    plugged_in_entity_is_charger = True # The charger state entity reports any connected EV, including a guest EV
+    PLUGGED_IN_STATES = ["ev_ready", "charging", "reserving", "preparing"] # Charger states that mean an EV is connected
     def __init__(
             self, 
             name: str, 
@@ -61,6 +63,21 @@ class SigEnergyACCharger(EVCharger):
         self.last_control_entity_update_time = 0.0 # Timestamp of the last time we sent a control command to the charger, used to rate limit calls
         self.min_time_between_control_updates = 60.0 # Minimum time in seconds between control updates to avoid hitting the charger controls to frequently.
 
+        # Back off when starting charging doesn't take effect, e.g. the EV is full or is waiting on its own charge schedule.
+        self.failed_start_attempts = 0
+        self.last_start_attempt_time = 0.0
+        self.max_start_attempts = 3 # Start attempts before backing off
+        self.start_retry_backoff = 900.0 # Seconds between start attempts once backed off
+
+    def plugged_in_history_entity_id(self) -> str:
+        return self.charger_state_entity_id or ""
+
+    def state_means_plugged_in(self, state) -> bool | None:
+        state = str(state).strip() if state is not None else ""
+        if state.lower() in self.NO_DATA_STATES:
+            return None
+        return state in self.PLUGGED_IN_STATES
+
     def update_state(self):
         """
         Update the charger state by fetching the latest data from Home Assistant and checking whether a car is plugged in and adapting power limits.
@@ -68,7 +85,7 @@ class SigEnergyACCharger(EVCharger):
         state_payload = self.ha.get_state(self.charger_state_entity_id)
         self.charger_state = state_payload.get("state", "") if isinstance(state_payload, dict) else ""
         # For SigEnergy AC Chargers, these strings indicate a connection
-        self.car_plugged_in = self.charger_state in ["ev_ready", "charging", "reserving", "preparing"]
+        self.car_plugged_in = self.charger_state in self.PLUGGED_IN_STATES
         self.car_charging = self.charger_state in ["charging", "preparing"]
 
         self.available_phases = 3 if self.three_phase_available else 1
@@ -100,14 +117,28 @@ class SigEnergyACCharger(EVCharger):
             desired_charging_state = False
             desired_current_input_state = self.min_charge_current # Set to min charge current when not plugged in to avoid errors
 
+        if(self.car_charging or not desired_charging_state):
+            self.failed_start_attempts = 0 # Charging started, or is no longer wanted
+
         if(self.charging_mode != EVLoad.EV_MODE_DISABLED):
             current_input_entity_state = self.ha.get_numeric_state(self.charge_current_entity_id)
 
-            if((self.car_charging != desired_charging_state or current_input_entity_state != desired_current_input_state) and (time.time() - self.last_control_entity_update_time) < self.min_time_between_control_updates):
-                logger.debug(f"Warning: Rate limiting control updates for {self.name}. Desired switch state: {desired_charging_state}, current switch state: {self.car_charging}, current charger state: '{self.charger_state}', desired current input: {desired_current_input_state:.2f}A, current input state: {current_input_entity_state:.2f}A. Will attempt to update again in {(self.min_time_between_control_updates - (time.time() - self.last_control_entity_update_time)):.2f} seconds.")
+            charging_state_change_needed = self.car_charging != desired_charging_state
+            start_backed_off = (
+                desired_charging_state
+                and self.failed_start_attempts >= self.max_start_attempts
+                and (time.time() - self.last_start_attempt_time) < self.start_retry_backoff
+            )
+            if(charging_state_change_needed and start_backed_off):
+                charging_state_change_needed = False
+
+            current_change_needed = current_input_entity_state != desired_current_input_state
+
+            if((charging_state_change_needed or current_change_needed) and (time.time() - self.last_control_entity_update_time) < self.min_time_between_control_updates):
+                self.log_rate_limited(f"Rate limiting control updates for {self.name}. Desired charging state: {desired_charging_state}, current charging state: {self.car_charging}, current charger state: '{self.charger_state}', desired current input: {desired_current_input_state:.2f}A, current input state: {current_input_entity_state:.2f}A. Will attempt to update again in {(self.min_time_between_control_updates - (time.time() - self.last_control_entity_update_time)):.2f} seconds.")
                 return
 
-            if(self.car_charging != desired_charging_state):
+            if(charging_state_change_needed):
                 try:
                     if self.use_buttons:
                         if desired_charging_state:
@@ -119,16 +150,21 @@ class SigEnergyACCharger(EVCharger):
                     else:
                         self.ha.set_switch_state(self.charge_enable_entity_id, desired_charging_state)
                         logger.debug(f"Set switch state for {self.name} to {desired_charging_state} from {self.car_charging} (Plugged in: {self.car_plugged_in}, Target: {self.target_charge_rate:.2f} kW)")
-                    self.last_control_entity_update_time = time.time()
+                    self.control_command_sent()
+                    if desired_charging_state:
+                        self.failed_start_attempts += 1 # Reset once the charger reports charging
+                        self.last_start_attempt_time = time.time()
+                        if self.failed_start_attempts == self.max_start_attempts:
+                            logger.info(f"SigEnergy Charger '{self.name}' has not started charging after {self.max_start_attempts} attempts (charger state: '{self.charger_state}'). The EV may be full or waiting on its own schedule. Retrying every {self.start_retry_backoff / 60:.0f} minutes.")
                 except Exception as e:
                     control_method = "button press" if self.use_buttons else "switch state"
                     logger.warning(f"Failed to set {control_method} for SigEnergy Charger '{self.name}': {e}.")
             
-            if(current_input_entity_state != desired_current_input_state):
+            if(current_change_needed):
                 try:
                     self.ha.set_number(self.charge_current_entity_id, desired_current_input_state)
                     logger.debug(f"Set charge current for {self.name} to {desired_current_input_state:.2f} A from {current_input_entity_state:.2f} A. (Plugged in: {self.car_plugged_in}, Target: {self.target_charge_rate:.2f} kW)")
-                    self.last_control_entity_update_time = time.time()
+                    self.control_command_sent()
                 except Exception as e:
                     logger.warning(f"Failed to set charge current for SigEnergy Charger '{self.name}': {e}.")
         

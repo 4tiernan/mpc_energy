@@ -67,7 +67,7 @@ class HomeAssistantAPI:
         
         api_running = response.get("message") == "API running."
         if(not api_running): 
-            self.ha_went_down = True
+            self.ha_went_down_flag = True
         return api_running
 
     def ha_request(
@@ -212,7 +212,7 @@ class HomeAssistantAPI:
             }
         )
     
-    def get_history(self, entity_id: str, start_time: Optional[datetime] = None, end_time: Optional[datetime] = None, type: Type = float) -> List[History]:
+    def get_history(self, entity_id: str, start_time: Optional[datetime] = None, end_time: Optional[datetime] = None, type: Type = float, warn_if_empty: bool = True) -> List[History]:
         """Fetch history for a specific entity.
         Home Assistant requires:
         /api/history/period/<start>?end_time=...&filter_entity_id=...
@@ -221,7 +221,7 @@ class HomeAssistantAPI:
             raise ValueError("start_time is required for history endpoint")
 
         url = self.base_url+f"/api/history/period/{start_time.isoformat()}"
-        params = {"filter_entity_id": entity_id}
+        params = {"filter_entity_id": entity_id, "no_attributes": ""} # Only the state and time are used. HA only checks that the flag is present.
         if end_time:
             params["end_time"] = end_time
 
@@ -230,7 +230,8 @@ class HomeAssistantAPI:
         date_format = "%Y-%m-%dT%H:%M:%S"
         
         if not response:
-            logger.warning(f"No history returned for '{entity_id}' between the times of Start: {start_time} and End: {end_time}. If sensor is new, please wait until history can fill up.")
+            if warn_if_empty:
+                logger.warning(f"No history returned for '{entity_id}' between the times of Start: {start_time} and End: {end_time}. If sensor is new, please wait until history can fill up.")
             return history
         
         for i in response[0]:

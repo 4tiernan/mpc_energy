@@ -11,6 +11,7 @@ import warnings
 from External_Interfaces.amber_api import price_data
 from ha_api import HomeAssistantAPI
 
+import copy
 import json
 from plants.base_plant import BasePlant
 from exceptions import MPCEnergyError, MQTTAuthenticationError, MQTTConnectionError
@@ -62,30 +63,30 @@ class MPC:
         self.optional_loads = optional_loads
         self.override_manager = override_manager
 
-        self.power_threshold = 0.2 # Threshold when comparing power values
+        self.power_threshold = const.POWER_THRESHOLD_KW # Tolerance when comparing power values (see const.py)
 
         self.update_limits()    # Update fixed limits (some are required for config)
 
         # ---------- Config ----------
-        self.forecast_hrs = 72
+        self.forecast_hrs = const.MPC_HORIZON_HOURS
         self.steps_per_price = 30 // 5  # = 6
         self.steps_per_hr = 60 // 5
 
         #self.N_5min = self.forecast_hrs * (60 // 5)
 
-        self.load_inflation_percentage = 20 # Percentage to inflate the load forecast by to ensure we don't run out in the morning.
-        self.load_correction_ramp_hours = 2 # Hours for actual-vs-forecast correction to fade back to 100% forecast
-        self.load_correction_ratio_min = 0.25 # Minimum multiplier allowed when current load is below forecast
-        self.load_correction_ratio_max = 2.0 # Maximum multiplier allowed when current load is above forecast
-        self.load_correction_deadband_kw = 0.5 # Ignore tiny differences between current actual and forecast load
+        self.load_inflation_percentage = const.LOAD_INFLATION_PERCENTAGE
+        self.load_correction_ramp_hours = const.LOAD_CORRECTION_RAMP_HOURS
+        self.load_correction_ratio_min = const.LOAD_CORRECTION_RATIO_MIN
+        self.load_correction_ratio_max = const.LOAD_CORRECTION_RATIO_MAX
+        self.load_correction_deadband_kw = const.LOAD_CORRECTION_DEADBAND_KW
         
         
         self.dt_5min = 5/60      # 5 minutes in hours
 
         # Reward and penalty settings
-        self.discharge_efficiency = 0.95
-        self.grid_import_penalty_cost = 0.00 # $/kWh penalty for using grid power
-        self.full_battery_reward = 0.03  # $/kWh — use this value to encourage the battery to be full by the end of the solar day
+        self.discharge_efficiency = const.DISCHARGE_EFFICIENCY
+        self.grid_import_penalty_cost = const.GRID_IMPORT_PENALTY_COST
+        self.full_battery_reward = const.FULL_BATTERY_REWARD
         self.charge_maintain_reward = 0.01 / (self.forecast_hrs*self.steps_per_hr*self.battery_capacity) # $/kWh / interval reward for maintaining higher SOC throughout the day, currently equates to 1c total over the whole day
         self.demand_tarrif = demand_tarrif # True if the selected site has a demand tarrif applied
         self.current_effective_price = 0 # Set to zero until we run an optimisation and determine the current effective price based on the MPC plan and current conditions
@@ -125,7 +126,9 @@ class MPC:
         # Profit Variables
         self.profit_remaining_today = 0
         self.profit_tomorrow = 0
+        self.daily_profit_forecast = [] # [{"date": ISO date, "profit": $}] for each day of the plan, today first
         self.next_grid_interaction_kwh = 0.0
+        self.excess_solar_kwh = [0.0, 0.0, 0.0] # Planned excess solar for today, tomorrow and the day after
 
         self.update_forecast_horizon()
 
@@ -134,17 +137,14 @@ class MPC:
         self.build_optimisation_template()
 
     def update_forecast_horizon(self) -> None:
-        """
-        Set the MPC horizon to finish at 06:00 on the next-next-next morning
-        in local time (i.e., the third upcoming 06:00 boundary).
-        """
+        """Set the MPC horizon to run const.MPC_HORIZON_HOURS from the current 5 minute slot."""
         
         now = datetime.now(self.local_tz).replace(second=0, microsecond=0)
 
         sim_start = data_helpers.round_minutes(value=now, nearest_minute=5) # Round the sim start time to the nearest 5 minutes to ensure the time steps align with the forecast data
         #morning_cutoff = sim_start.replace(hour=6, minute=0)
         #horizon_end = morning_cutoff + timedelta(days=3)  # 3 mornings from now
-        horizon_end = sim_start + timedelta(hours=72) # Default to 72 hours from now
+        horizon_end = sim_start + timedelta(hours=const.MPC_HORIZON_HOURS)
 
         horizon_seconds = max((horizon_end - sim_start).total_seconds(), 300)
         self.sim_start = sim_start
@@ -379,6 +379,7 @@ class MPC:
         ]
 
         total_load = self.load_forecast_param
+        self.optional_load_power = {} # Planned power variable of each optional load, by name
         mpc_instace = self
         for load in self.optional_loads:
             try:
@@ -386,6 +387,7 @@ class MPC:
                 constraints += l_constraints
                 objective_list.append(l_objective_term)
                 total_load += l_p_var
+                self.optional_load_power[load.name] = l_p_var
             except Exception as e:
                 logger.warning(f"Failed to build CVXPY expressions for optional load '{load.name}'. Error: {e}")
 
@@ -403,6 +405,110 @@ class MPC:
 
         self.prob = cp.Problem(cp.Minimize(self.objective_expression), constraints)
 
+        self._build_on_off_problem()
+
+    def _build_on_off_problem(self) -> None:
+        """
+        Build a shorter copy of the problem to choose when to run the loads that can only be on or off (e.g. a hot water element).
+        On/off decisions take much longer to solve than the rest of the plan, so it only covers the first const.ON_OFF_PLAN_HOURS
+        and has to end with as much stored energy as the full plan has by then.
+        """
+        self.on_off_problem = None
+        loads = [load for load in self.optional_loads if load.name in self.optional_load_power and getattr(load, "plans_on_off", False)]
+        if not loads:
+            return
+        try:
+            short = copy.copy(self)
+            short.N_5min = min(int(const.ON_OFF_PLAN_HOURS * self.steps_per_hr), int(self.N_5min))
+            short.optional_loads = [copy.copy(load) for load in loads]
+            for load in short.optional_loads:
+                load.plans_on_off = False # The copies are built like any other load, then made on/off below
+            short.build_optimisation_template()
+
+            constraints, cost = [], 0
+            for load in short.optional_loads:
+                load_constraints, load_cost = load.build_on_off(short)
+                constraints += load_constraints
+                cost += load_cost
+
+            # Any shortfall in the stored energy at the end costs far more than electricity
+            short.end_levels = [(short.soc, self.soc)] + [(getattr(copied, load.level_variable), getattr(load, load.level_variable)) for copied, load in zip(short.optional_loads, loads)]
+            short.end_level_param = cp.Parameter(len(short.end_levels), name="end_level")
+            short.later_peak_param = cp.Parameter(nonneg=True, name="later_peak") # Peak demand the full plan has after this problem ends
+            end_short = cp.Variable(len(short.end_levels), nonneg=True)
+            constraints += [level[-1] + end_short[i] >= short.end_level_param[i] for i, (level, _) in enumerate(short.end_levels)]
+            constraints += [short.peak_demand >= short.later_peak_param]
+            short.prob = cp.Problem(cp.Minimize(short.objective_expression + cost + 5.0 * cp.sum(end_short)), short.prob.constraints + constraints)
+            short.on_off_pairs = list(zip(short.optional_loads, loads))
+            self.on_off_problem = short
+        except Exception as e:
+            logger.warning(f"Failed to build the on/off planning for {', '.join(load.name for load in loads)}, using their average power instead. Error: {e}")
+
+    def _update_on_off_problem(self, short) -> None:
+        """Copy the full plan's values into the shorter on/off problem."""
+        steps = int(short.N_5min)
+        def copy_parameters(source, target):
+            for name, parameter in vars(target).items():
+                original = getattr(source, name, None)
+                if isinstance(parameter, cp.Parameter) and isinstance(original, cp.Parameter):
+                    parameter.value = original.value if parameter.ndim == 0 else original.value[:parameter.size]
+
+        copy_parameters(self, short)
+        for copied, load in short.on_off_pairs:
+            copy_parameters(load, copied)
+        # Other optional loads (e.g. an EV) keep their planned power here. They can still move when the full plan is solved again.
+        on_off_names = [load.name for _, load in short.on_off_pairs]
+        other_power = sum((power.value for name, power in self.optional_load_power.items() if name not in on_off_names), np.zeros(int(self.N_5min)))
+        short.load_forecast_param.value = np.maximum(self.load_forecast_param.value + other_power, 0.0)[:steps]
+        short.end_level_param.value = np.array([level.value[steps] for _, level in short.end_levels])
+        later_import = (self.grid_import.value * self.demand_mask_param.value)[steps:]
+        short.later_peak_param.value = max(float(np.max(later_import, initial=0.0)), 0.0)
+
+    def _solve_problem(self, verbose: bool = False) -> None:
+        """Solve with the current parameter values. CLARABEL is faster than ECOS on this problem and handles the EV's target
+        penalties accurately. Anything it can't solve accurately is retried with HiGHS, to avoid using an unstable plan."""
+        try:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message="Solution may be inaccurate") # Handled below
+                self.prob.solve(solver=cp.CLARABEL, verbose=verbose)
+            problem = self.prob.status
+        except cp.SolverError as e:
+            problem = f"an error ({e})"
+
+        if problem not in ("optimal", "infeasible", "unbounded"):
+            logger.warning(f"CLARABEL returned {problem}; retrying with HiGHS.")
+            self.prob.solve(solver=cp.HIGHS, verbose=verbose)
+
+    def _plan_on_off_loads(self) -> None:
+        """
+        Choose when to run the loads that can only be on or off, then plan everything else around those runs. Call this after the plan
+        has been solved, which is kept if a schedule can't be found.
+        """
+        short = self.on_off_problem
+        if short is None or not all(load.plan_valid for _, load in short.on_off_pairs):
+            return
+        start = time.time()
+        try:
+            self._update_on_off_problem(short)
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message="Solution may be inaccurate") # The best schedule found by the time limit is usable
+                # Within 1c of the best. Not relative, as large penalties (e.g. a very cold tank) would make it far too loose.
+                short.prob.solve(solver=cp.HIGHS, time_limit=const.ON_OFF_TIME_LIMIT_SECONDS, mip_abs_gap=0.01, mip_rel_gap=0.0)
+            if short.prob.status not in ("optimal", "optimal_inaccurate", "user_limit"):
+                raise RuntimeError(f"solver status: {short.prob.status}")
+            for copied, load in short.on_off_pairs:
+                load.fix_schedule(copied.on_off_schedule())
+            solve_time = time.time() - start
+            self._solve_problem()
+            if self.prob.status != "optimal":
+                raise RuntimeError(f"solver status with the schedule: {self.prob.status}")
+            logger.debug(f"Planned on/off loads in {solve_time:.2f} seconds ({short.prob.status}), and everything else around them in {time.time() - start - solve_time:.2f} seconds.")
+        except Exception as e:
+            logger.warning(f"Couldn't plan on/off runs for {', '.join(load.name for _, load in short.on_off_pairs)}, using their average power instead. Error: {e}")
+            for _, load in short.on_off_pairs:
+                load.release_schedule()
+            self._solve_problem()
+
     def run_optimisation(self, price_data: price_data, is_fallback: bool = False) -> List[Any]:
         start_optimisation = time.time()
 
@@ -412,10 +518,15 @@ class MPC:
         time_index = [now + timedelta(minutes=5 * i) for i in range(int(self.N_5min))]
 
         self.update_values(price_data, time_index)
+        load_notices = {} # Why a load is left out of or limited in this plan, by name, for the dashboard
         for load in self.optional_loads:
             try:
                 load.update_mpc_values(self, time_index)
+                notice = load.plan_notice()
+                if notice:
+                    load_notices[load.name] = notice
             except Exception as e:
+                load_notices[load.name] = {"label": "Unavailable", "message": f"{load.name} is unavailable, so it's left out of the plan. {e}"}
                 logger.warning(f"Failed to update optional load '{load.name}'s values for MPC. Error: {e}. Disabling this load for current MPC run.")
                 load.disable_load(self)
 
@@ -495,23 +606,9 @@ class MPC:
         self.solar_eod_reward_mask_param.value = solar_eod_reward_mask # Put the mask into the assigned parameter
 
         # ---------- Solve ----------
-        # Prefer ECOS for speed, but fall back to CLARABEL when ECOS reports an
-        # inaccurate solution to avoid propagating unstable plans.
-        ecos_inaccurate = False
-        def solve(self, verbose=False):
-
-            with warnings.catch_warnings(record=True) as caught_warnings:
-                warnings.simplefilter("always", UserWarning)
-                self.prob.solve(solver=cp.ECOS, warm_start=True, max_iters=300, verbose=verbose) # Increased max iters to allow more time for solving
-                ecos_inaccurate = any("Solution may be inaccurate" in str(w.message) for w in caught_warnings)
-
-            if self.prob.status == "optimal_inaccurate" or ecos_inaccurate:
-                logger.warning(
-                    f"ECOS returned {self.prob.status} (inaccurate={ecos_inaccurate}); retrying with CLARABEL."
-                )
-                self.prob.solve(solver=cp.CLARABEL, warm_start=True, verbose=verbose)
-
-        solve(self)
+        self._solve_problem()
+        if self.prob.status in ("optimal", "optimal_inaccurate"):
+            self._plan_on_off_loads()
 
         # Don't continue if the solver failed
         if self.prob.status not in ("optimal", "optimal_inaccurate"):
@@ -560,7 +657,7 @@ class MPC:
 
             
             logger.info("Running Solver again in verbose mode to get more details on the failure...")
-            solve(self, verbose=True)
+            self._solve_problem(verbose=True)
             
             raise RuntimeError(f"MPC solve failed: {self.prob.status}")
         
@@ -570,9 +667,10 @@ class MPC:
 
             grid_import = self.grid_import.value.tolist()
             grid_export = self.grid_export.value.tolist()
-            for i in range(len(grid_import)):
-                if grid_import[i] > self.power_threshold and grid_export[i] > self.power_threshold:
-                    logger.error(f"Simultaneous import and export detected at index {i}, time: {time_index[i].isoformat()} (import: {grid_import[i]:.2f} kW, export: {grid_export[i]:.2f} kW). This may indicate a problem with the solver or model formulation or buy price is below sell price.")
+            simultaneous = [i for i in range(len(grid_import)) if grid_import[i] > self.power_threshold and grid_export[i] > self.power_threshold]
+            if simultaneous: # One error for the whole plan, not one for each timestep
+                i = max(simultaneous, key=lambda idx: min(grid_import[idx], grid_export[idx]))
+                logger.error(f"Simultaneous import and export detected in {len(simultaneous)} timesteps from {time_index[simultaneous[0]].isoformat()} to {time_index[simultaneous[-1]].isoformat()}, worst at {time_index[i].isoformat()} (import: {grid_import[i]:.2f} kW, export: {grid_export[i]:.2f} kW). This may indicate a problem with the solver or model formulation or buy price is below sell price.")
 
             grid_net = (self.grid_import.value - self.grid_export.value).tolist()
             self.next_grid_interaction_kwh = self.calculate_next_grid_interaction_kwh(grid_net)
@@ -588,16 +686,26 @@ class MPC:
             )
 
             today = now.date()
-            tomorrow = today + timedelta(days=1)
 
-            forecast_profit_today = 0.0
-            forecast_profit_tomorrow = 0.0
-
+            # Profit per day for every day the horizon fully covers (today counts from now)
+            daily_profit = {}
             for t, ts in enumerate(time_index):
-                if ts.date() == today:
-                    forecast_profit_today += interval_profit[t]
-                elif ts.date() == tomorrow:
-                    forecast_profit_tomorrow += interval_profit[t]
+                daily_profit[ts.date()] = daily_profit.get(ts.date(), 0.0) + float(interval_profit[t])
+            horizon_end_date = (time_index[-1] + timedelta(minutes=5)).date() if len(time_index) else today
+            daily_profit_forecast = [
+                {"date": day.isoformat(), "profit": round(profit, 2)}
+                for day, profit in sorted(daily_profit.items())
+                if day == today or day < horizon_end_date # Leave out the last day if the horizon only covers part of it
+            ]
+
+            self.daily_profit_forecast = daily_profit_forecast
+            forecast_profit_today = daily_profit.get(today, 0.0)
+            forecast_profit_tomorrow = daily_profit.get(today + timedelta(days=1), 0.0)
+
+            try:
+                self.excess_solar_kwh = self.calculate_excess_solar_kwh(time_index, now)
+            except Exception as e:
+                logger.warning(f"Couldn't work out the excess solar kWh. Error: {e}")
 
             # Round all the mpc data to 2 dp
             battery_power = [round(x, 2) for x in battery_power]
@@ -640,6 +748,7 @@ class MPC:
                 "profit_already_today": float(self.daily_profit),
                 "profit_remaining_today": self.profit_remaining_today,
                 "profit_tomorrow": self.profit_tomorrow,
+                "daily_profit_forecast": daily_profit_forecast,
                 "inverter_power": inverter_power,
                 "solar_forecast": solar_forecast_power,
                 "solar_used": solar_used_power,
@@ -647,6 +756,7 @@ class MPC:
                 "soc_min": self.soc_min,
                 "soc_max": self.soc_max,
                 "optional_loads": optional_loads_results,
+                "optional_load_notices": load_notices,
             }
             output = self.convert_to_python(output) # Ensure all arrays and data is in the plain python format, ie no numpy
             output.update(self.get_runtime_status())
@@ -684,9 +794,10 @@ class MPC:
 
             mqtt_client.publish("home/mpc/output", json.dumps(output), retain=True)
         
-            self.current_effective_price = self.determine_current_effective_price(output) # Determine the current effective price of electricity based on the MPC plan and current conditions. 
-
             logger.info(f"Solver took {round(time.time()-start_optimisation,2)} seconds to get data, build and solve. The selected mode is: {output['plan_modes'][0]}")
+
+            # Must be last, as it solves again and overwrites the plan held in the CVXPY variables.
+            self.current_effective_price = self.calculate_effective_price(output)
 
             return [output, plotted_output]
 
@@ -726,7 +837,12 @@ class MPC:
             return [self.convert_to_python(v) for v in obj]
         return obj
     
-    def determine_control_mode(self, data: Dict[str, Any], increment: int = 0, control_active: bool = True, power_threshold: float = 0.2) -> str:
+    def determine_control_mode(self, data: Dict[str, Any], increment: int = 0, control_active: bool = True, power_threshold: Optional[float] = None) -> str:
+        if power_threshold is None:
+            power_threshold = self.power_threshold
+        def approx_equal(a: float, b: float) -> bool:
+            return data_helpers.approx_equal(a, b, threshold=power_threshold)
+
         inverter_power = data["inverter_power"][increment]
         used_solar_power = data["solar_used"][increment]
         solar_available = data["solar_forecast"][increment]
@@ -734,18 +850,18 @@ class MPC:
         grid_net = data["grid_net"][increment] # if grid_net is positive we are importing power 
         battery_power = data["battery_power"][increment] # If battery_power is positive we are discharging, if negative we are charging
 
-        if((data_helpers.approx_equal(inverter_power, used_solar_power) and used_solar_power >= load_power + power_threshold and grid_net <= -power_threshold) or (data_helpers.approx_equal(inverter_power, self.plant.max_inverter_power) and used_solar_power > self.plant.max_inverter_power)):
+        if((approx_equal(inverter_power, used_solar_power) and used_solar_power >= load_power + power_threshold and grid_net <= -power_threshold) or (approx_equal(inverter_power, self.plant.max_inverter_power) and used_solar_power > self.plant.max_inverter_power)):
             if(control_active):
                 self.plant.export_all_solar() # Export if all solar is being exported or > max inverter and charging bat with excess
             return self.plant.ControlMode.EXPORT_ALL_SOLAR
         
         # Only allow solar to load if the battery isn't full. 
-        elif(data_helpers.approx_equal(inverter_power, load_power) and data_helpers.approx_equal(load_power, used_solar_power) and used_solar_power + power_threshold <= solar_available and data["soc"][increment] < self.soc_max - 2):
+        elif(approx_equal(inverter_power, load_power) and approx_equal(load_power, used_solar_power) and used_solar_power + power_threshold <= solar_available and data["soc"][increment] < self.soc_max - 2):
             if(control_active):
                 self.plant.solar_to_load() # If battery is not charging and solar is being curtailed, send solar straight to load
             return self.plant.ControlMode.SOLAR_TO_LOAD
         
-        elif(data_helpers.approx_equal(inverter_power, load_power) and data_helpers.approx_equal(used_solar_power+battery_power, load_power)):
+        elif(approx_equal(inverter_power, load_power) and approx_equal(used_solar_power+battery_power, load_power)):
             export_price = data["prices_sell"][increment]
 
             # If export price is non negative and the battery is within 2kWh of full, allow grid export by selecting Export Excess Solar.
@@ -759,7 +875,7 @@ class MPC:
         elif(inverter_power >= used_solar_power + power_threshold and inverter_power >= load_power + power_threshold):
             if(control_active):
                 export_limit = abs(grid_net)
-                if(data_helpers.approx_equal(inverter_power, self.inverter_p_max)): # If Inverter is at 100% in the plan make sure it is in reality
+                if(approx_equal(inverter_power, self.inverter_p_max)): # If Inverter is at 100% in the plan make sure it is in reality
                     export_limit = self.grid_export_limit
                 
                 self.plant.dispatch(grid_export_limit = export_limit)
@@ -770,7 +886,7 @@ class MPC:
                 self.plant.export_excess_solar(battery_charge_limit = abs(battery_power))
             return self.plant.ControlMode.EXPORT_EXCESS_SOLAR
         
-        elif(grid_net >= power_threshold and data_helpers.approx_equal(grid_net + solar_available, load_power)): # Check we are importing and just enough to cover the current load
+        elif(grid_net >= power_threshold and approx_equal(grid_net + solar_available, load_power)): # Check we are importing and just enough to cover the current load
             if(control_active):
                 self.plant.partial_grid_import() # If the plan calls for grid import but the inverter isn't charging, use partial grid import mode to allow the inverter to charge the battery with solar if possible to reduce grid import
             
@@ -779,7 +895,7 @@ class MPC:
 
         elif(grid_net >= power_threshold): # if grid_net is positive we are importing power
             if(control_active):
-                if(data_helpers.approx_equal(-inverter_power, self.inverter_p_max)): # If the plan calls for max charging, set the battery charge limit to the max.
+                if(approx_equal(-inverter_power, self.inverter_p_max)): # If the plan calls for max charging, set the battery charge limit to the max.
                     self.plant.import_power(battery_charge_limit = self.p_max_charge, grid_import_limit = self.grid_import_limit)
                 else:   
                     self.plant.import_power(battery_charge_limit = None, grid_import_limit = abs(grid_net)) # Battery power (- = Charge, + = Discharge)
@@ -799,6 +915,28 @@ class MPC:
             plan_modes.append(mode)
         return plan_modes
     
+    def calculate_excess_solar_kwh(self, time_index, now) -> List[float]:
+        """Planned excess solar (kWh) for today (remaining), tomorrow and the day after.
+
+        Excess solar is solar the plan doesn't use on site: what it curtails plus what it exports, leaving out
+        any export that comes from the home battery. Days the horizon doesn't fully cover only count what's in it.
+        """
+        export = np.asarray(self.grid_export.value, dtype=float)
+        curtail = np.asarray(self.solar_curtail.value, dtype=float)
+        discharge = np.asarray(self.p_discharge.value, dtype=float)
+        solar = np.asarray(self.solar_5min, dtype=float)[:len(export)]
+
+        excess_kw = np.minimum(curtail + np.maximum(export - discharge, 0.0), solar)
+        excess_kw[excess_kw < self.power_threshold] = 0.0
+
+        today = now.date()
+        excess_kwh = [0.0, 0.0, 0.0]
+        for t, ts in enumerate(time_index[:len(excess_kw)]):
+            day = (ts.date() - today).days
+            if 0 <= day < len(excess_kwh):
+                excess_kwh[day] += float(excess_kw[t]) * self.dt_5min
+        return [round(kwh, 1) for kwh in excess_kwh]
+
     def calculate_next_grid_interaction_kwh(self, grid_net: List[float]) -> float:
         """Return the upcoming contiguous import/export interaction energy in kWh, ignoring blips < 0.5 kWh."""
         interaction = self._get_next_significant_interaction(grid_net)
@@ -844,8 +982,59 @@ class MPC:
         logger.debug(f"Determined control mode: {control_mode} based on MPC plan, with load: {output['load_power'][0]} kW, solar forecast: {output['solar_forecast'][0]} kW, solar used: {output['solar_used'][0]} kW, inverter power: {output['inverter_power'][0]} kW, grid net: {output['grid_net'][0]} kW, battery power: {output['battery_power'][0]} kW.")
         return output, control_mode
 
-    def determine_current_effective_price(self, output):
-        """Determine the current effective price of electricity in $/kWh based on the MPC plan and current conditions. This can be used to control devices through HA based on the current value of electricity."""
+    def _plan_costs(self) -> Dict[str, Any]:
+        """Costs ($) over the whole horizon of the plan currently held in the CVXPY variables, using the real (not uncertainty adjusted) prices."""
+        grid_import = np.asarray(self.grid_import.value, dtype=float)
+        grid_export = np.asarray(self.grid_export.value, dtype=float)
+        demand_price = float(self.demand_peak_price_param.value) # 0 without a demand tariff
+        peak_import_kw = float(np.max(grid_import * self.demand_mask_param.value))
+        return {
+            "grid": float(np.sum(grid_import * self.prices_buy - grid_export * self.prices_sell)) * self.dt_5min, # Negative of the profit
+            "battery_wear": float(np.sum(self.p_discharge.value)) * self.dt_5min * self.battery_min_export_cost,
+            "demand": peak_import_kw * demand_price,
+            "optional_load_kwh": {name: float(np.sum(power.value)) * self.dt_5min for name, power in self.optional_load_power.items()},
+        }
+
+    def calculate_effective_price(self, output) -> float:
+        """
+        Effective price of using electricity right now in $/kWh. Solves the plan again with a small extra load and returns the
+        profit lost over the whole horizon, plus the extra battery wear and demand charge, per extra kWh.
+
+        Call this after everything needed from the plan has been read, as the second solve overwrites the CVXPY variables.
+        """
+        start = time.time()
+        base_load = self.load_forecast_param.value
+        steps = min(int(round(const.EFFECTIVE_PRICE_EXTRA_LOAD_HOURS * self.steps_per_hr)), len(base_load))
+        extra_kwh = const.EFFECTIVE_PRICE_EXTRA_LOAD_KW * steps * self.dt_5min
+        try:
+            base = self._plan_costs()
+            extra_load = np.array(base_load, dtype=float)
+            extra_load[:steps] += const.EFFECTIVE_PRICE_EXTRA_LOAD_KW
+            self.load_forecast_param.value = extra_load
+            self._solve_problem()
+            if self.prob.status not in ("optimal", "optimal_inaccurate"):
+                raise RuntimeError(f"solver status: {self.prob.status}")
+            extra = self._plan_costs()
+        except Exception as e: # E.g. infeasible as the extra load would exceed the grid import limit
+            logger.warning(f"Couldn't solve the plan with extra load for the effective price, estimating it from the next grid interaction instead. Error: {e}")
+            return self.estimate_effective_price(output)
+        finally:
+            self.load_forecast_param.value = base_load
+
+        parts = {key: (extra[key] - base[key]) / extra_kwh for key in ("grid", "battery_wear", "demand")}
+        effective_price = sum(parts.values())
+        logger.debug(f"Effective price: {effective_price:.4f} $/kWh (lost profit={parts['grid']:.4f}, battery wear={parts['battery_wear']:.4f}, demand charge={parts['demand']:.4f}), took {time.time()-start:.2f} seconds.")
+
+        # Energy taken from an optional load isn't a cost in the profit, so the effective price is lower than it would otherwise be.
+        for name, base_kwh in base["optional_load_kwh"].items():
+            lost_kwh = base_kwh - extra["optional_load_kwh"][name]
+            if lost_kwh > 0.1:
+                logger.debug(f"Effective price doesn't include {lost_kwh:.2f} kWh the extra load would take from optional load '{name}'.")
+
+        return effective_price
+
+    def estimate_effective_price(self, output):
+        """Fallback estimate of the effective price in $/kWh from the next grid interaction in the plan, for when the plan can't be solved with extra load."""
         grid_net_list = output["grid_net"] # if grid_net is positive we are importing power 
         feedIn_price_list = output["prices_sell"]
         general_price_list = output["prices_buy"]

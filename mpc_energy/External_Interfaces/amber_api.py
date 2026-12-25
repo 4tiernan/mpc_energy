@@ -273,7 +273,9 @@ class AmberAPI:
             current_5min_slot = current_time.replace(second=0, microsecond=0) - timedelta(minutes=current_time.minute % 5)
 
         amber_forecast_30min_intervals = N_30min    # Get the max 12hr forecast
-        amber_past_30min_intervals = max(N_30min - (60//30)*12, 0)  # Fill the rest of the sim with past prices, we should always receive 12 hrs worth of prices so get enough data to cover that
+        # Fill the rest of the sim with past prices, we should always receive 12 hrs worth of prices so get enough data to cover that.
+        # Capped at 60 hrs of history (what a 72 hr horizon used); anything past that repeats the day before (see fill_from_points).
+        amber_past_30min_intervals = min(max(N_30min - (60//30)*12, 0), (60//30)*60)
     
         # Get the 5 minutely price forecasts
         [general_price_forecast_5_min_data, feed_in_price_forecast_5_min_data] = self.get_forecast(next_intervals=60//5, resolution=5, advanced_forecast=advanced_forecast)
@@ -321,13 +323,10 @@ class AmberAPI:
         # Shift so projected past data begins where forecast data ends.
         # Aligning to latest past *end* truncates coverage when a long past
         # window (e.g. 36h) is requested for a longer horizon (e.g. 48h).
-        if(hours > 0 and hours <= 24):
-            past_projection_offset = timedelta(days=1)
-        elif hours > 24 and hours <= 48:
-            past_projection_offset = timedelta(days=2)
-        elif hours > 48 and hours <= 72:
-            past_projection_offset = timedelta(days=3)
-            
+        # Whole days keep the time of day lined up. The past window (past hours long, ending now) lands just after the 12 hr forecast.
+        past_hours = amber_past_30min_intervals * 30 / 60
+        past_projection_offset = timedelta(days=max(1, math.ceil((past_hours + 12) / 24)))
+
         add_intervals(past_general_30_min_data, general_points, time_offset=past_projection_offset, demand_points=demand_window_points)
         add_intervals(past_feed_in_30_min_data, feed_in_points, time_offset=past_projection_offset)
         
@@ -358,12 +357,20 @@ class AmberAPI:
 
             missing_count = 0
             filled = []
+            real = [] # Whether each filled value came from Amber data (directly or repeated from the day before)
+            steps_per_day = 24 * 60 // 5
 
-            for t in times:
+            for i, t in enumerate(times):
                 if t in points:
                     filled.append(points[t])
+                    real.append(True)
+                elif i >= steps_per_day and real[i - steps_per_day]:
+                    # Past this point Amber didn't return enough history to project, so repeat the day before
+                    filled.append(filled[i - steps_per_day])
+                    real.append(True)
                 else:
                     filled.append(default_value)
+                    real.append(False)
                     missing_count += 1
 
             return filled, missing_count

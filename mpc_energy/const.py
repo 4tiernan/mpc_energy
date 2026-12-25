@@ -12,3 +12,45 @@ HA_API_URL = "http://supervisor/core"
 # Fetch MQTT credentials automatically
 MQTT_HOST = "core-mosquitto"  # internal mqtt hostname
 MQTT_PORT = 1883
+
+
+# ---------- MPC tuning ----------
+MPC_HORIZON_HOURS = 7*24            # How far ahead the MPC plans. Solcast only covers today + 6 days, so the end of the
+                                    # last day is filled by repeating the day before (see forecast_solar_power).
+ON_OFF_PLAN_HOURS = 36              # How far ahead to look when choosing when to run loads that can only be on or off
+ON_OFF_TIME_LIMIT_SECONDS = 20      # Longest to spend choosing. The best schedule found so far is then used.
+SOLCAST_FORECAST_DAYS = 7           # Solcast day entities used: today, tomorrow and days 3 to 7
+
+# Tolerance (kW) when comparing power values from the MPC plan. Plan values are rounded to 2 dp, so this only
+# needs to absorb rounding/solver noise (~0.01-0.02 kW). Keep it well below typical house load: if it exceeds the
+# load, "battery idle, grid supplies load" becomes indistinguishable from "battery supplies load".
+POWER_THRESHOLD_KW = 0.05
+
+LOAD_FORECAST_HISTORY_DAYS = 28     # Days of household load history used for the load forecast (4 of each day of the week).
+                                    # Home Assistant keeps 10 days by default; the forecast uses whatever full days it has.
+LOAD_FORECAST_WEEKDAY_PRIOR_DAYS = 1.0 # Days of the all-days average blended into each day of the week's load profile
+LOAD_INFLATION_PERCENTAGE = 20     # Percentage to inflate the load forecast by to ensure we don't run out in the morning
+LOAD_CORRECTION_RAMP_HOURS = 2      # Hours for actual-vs-forecast correction to fade back to 100% forecast
+LOAD_CORRECTION_RATIO_MIN = 0.25    # Minimum multiplier allowed when current load is below forecast
+LOAD_CORRECTION_RATIO_MAX = 2.0     # Maximum multiplier allowed when current load is above forecast
+LOAD_CORRECTION_DEADBAND_KW = 0.5   # Ignore tiny differences between current actual and forecast load
+
+DISCHARGE_EFFICIENCY = 0.95
+GRID_IMPORT_PENALTY_COST = 0.00     # $/kWh penalty for using grid power
+FULL_BATTERY_REWARD = 0.03          # $/kWh, encourages the battery to be full by the end of the solar day
+
+# The effective price is the cost of adding this load to the plan, starting now
+EFFECTIVE_PRICE_EXTRA_LOAD_KW = 1.0
+EFFECTIVE_PRICE_EXTRA_LOAD_HOURS = 1.0
+
+
+# ---------- Notifications ----------
+# Only notify about errors that keep happening. A single failure (e.g. the plant dropping off for a second) is
+# logged but not sent to notification channels unless it recurs this many times within the window.
+# The General Configuration page reads these to describe the rule. The add-on option description in
+# translations/en.yaml is static text: update it if these change.
+ERROR_NOTIFICATION_MIN_COUNT = 3
+ERROR_NOTIFICATION_WINDOW_S = 10*60
+ERROR_MOBILE_NOTIFICATION_COOLDOWN_S = 60*60    # Minimum time between error notifications sent to the mobile target
+SPIKE_WARNING_COOLDOWN_S = 60*60                # Minimum time between feed-in price spike warnings
+SPIKE_PERSISTENCE_BEFORE_NOTIFY_S = 9*60        # A spike must stay in the forecast this long before notifying

@@ -1,62 +1,72 @@
 # MPC Energy
-A profit optimiser for home batteries with wholesale electricity pricing.
-<img width="2614" height="1465" alt="image" src="https://github.com/user-attachments/assets/0f053133-56cd-49b7-815b-8fd2dbcb6717" />
+A Home Assistant app that maximises profit from your home battery by planning 7 days ahead using electricity prices, solar and household load forecasts.
+<img width="2614" height="1465" alt="MPC Energy dashboard" src="https://github.com/user-attachments/assets/0f053133-56cd-49b7-815b-8fd2dbcb6717" />
 
-<br/>
+## ✨ Features
+- Re-plans every 5 minutes over a 7 day horizon, then controls the inverter to follow the plan.
+- Forecasts household load from your own history, learned separately for each day of the week.
+- Plans EV charging, hot water (including weekly sanitisation) and timed loads alongside the battery.
+- Supports demand tariffs, manual overrides, and price spike and error notifications.
+- Publishes sensors for your own automations, such as **Effective Price** and **Excess Solar**.
 
-##  🚀 Getting Started
+## 🔌 Supported Systems
+| | Supported |
+|---|---|
+| **Inverter / battery** | Sigenergy, GoodWe |
+| **Retailer** | Amber Electric, Flow Power, or any fixed time-of-use tariff (Generic) |
+| **Solar forecast** | Solcast |
+| **EV charger** | Tesla API, SigEnergy AC Charger, any on/off switch (Generic Binary) |
+| **Hot water** | Conventional electric, heat pump, solar with electric booster |
+| **Home Assistant hardware** | `amd64` and `aarch64` |
 
-- [Click here for onboarding instructions](https://github.com/4tiernan/mpc_energy/blob/main/docs/ONBOARDING.md)
-<br/>
+## 🚀 Getting Started
+Follow the [onboarding guide](docs/ONBOARDING.md).
 
-## 📚 Additional Documentation
-- To find out more about what all the MQTT sensors and how the system opperates, please view the Descrition docuement [here](https://github.com/4tiernan/mpc_energy/blob/main/docs/DESCRIPTION.md)
+[![Open your Home Assistant instance and show the add app repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2F4tiernan%2Fmpc_energy)
 
-<br/>
+## 📚 Documentation
+Read it [online](https://4tiernan.github.io/mpc_energy/), or here in the repo:
 
-## FAQ
-- If you're having issues or the controller is doing something weird, please view the FAQ's [here](https://github.com/4tiernan/mpc_energy/blob/main/docs/FAQ.md)
-
-<br/>
+| Page | What's in it |
+|---|---|
+| [Onboarding](docs/ONBOARDING.md) | Requirements, installation and first-time setup |
+| [Configuration](docs/CONFIGURATION.md) | Every general, plant, retailer and solar setting |
+| [Optional Loads](docs/OPTIONAL_LOADS.md) | EV, hot water and timed load setup and behaviour |
+| [Dashboard](docs/DASHBOARD.md) | The web interface and how to read the plan |
+| [Sensors & Controls](docs/DESCRIPTION.md) | Every Home Assistant entity, and the working modes |
+| [How It Works](docs/HOW_IT_WORKS.md) | Forecasts, what the plan optimises, and safety fallbacks |
+| [FAQ & Troubleshooting](docs/FAQ.md) | Common questions, errors and fixes |
+| [Development](docs/DEVELOPMENT.md) | Code layout, MQTT payload and tests |
+| [Changelog](mpc_energy/CHANGELOG.md) | What changed in each version |
 
 ## ⚠️ Important Safety Notice
+This app automatically controls energy systems such as batteries, inverters, EV chargers, hot water heaters, and grid import/export.
 
-This home assitant app automatically controls energy systems such as batteries, inverters, and grid import/export.
-
-While it is designed to be conservative and safe-by-default, it can still make decisions that appear incorrect, suboptimal, or outright dumb due to any number of reasons, including:
+While it is designed to be conservative and safe-by-default, it can still make decisions that appear incorrect, suboptimal, or outright dumb, due to:
 
 * Bad, stale, or missing forecasts (price, solar, load)
-
 * Incorrect configuration or unrealistic constraints
-
 * Edge cases in optimisation logic
-
 * Plain old bugs
 
-As a result, the integration may:
+As a result, the app may:
 
-* Charge or discharge the battery and import or export at unexpected times
-
+* Charge or discharge the battery, import or export, or run your loads at unexpected times
 * Increase energy costs
 
-This app will by design utilise your battery to attempt to decrease electricity costs. This will increase wear on your battery.
+This app will, by design, use your battery to try to decrease electricity costs. This will increase wear on your battery.
 
-Do not rely on this app as your sole safety mechanism.
+**Do not rely on this app as your sole safety mechanism.**
 
 ### You are responsible for:
-
 * Verifying configuration
-
 * Monitoring behaviour
-
 * Ensuring any values configured are reasonable and safe
 
 The software is provided as-is, without warranty of any kind.
 
-[![Open your Home Assistant instance and show the add app repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2F4tiernan%2Fmpc_energy)
-
 ## 🤝 Contributing
-Contributions are welcome! Whether you're fixing bugs, improving the optimisation logic, or enhancing documentation, please feel free to open a Pull Request. For major changes, please open an issue first to discuss what you would like to change.
+Contributions are welcome! Whether you're fixing bugs, improving the optimisation logic, or enhancing documentation, please open a Pull Request. For major changes, please open an issue first to discuss what you would like to change. See [Development](docs/DEVELOPMENT.md) to get started.
 
 ## 📄 License
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

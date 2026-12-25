@@ -1,146 +1,133 @@
-# MQTT sensors and MPC plot data points
-
-This document lists:
-
-1. All MQTT entities created by the app for Home Assistant discovery (with a focus on sensors).
-2. Every data point expected in the MPC plot payload published to MQTT and plotted in the Streamlit Dashboard.
-
+---
+title: Sensors & Controls
+nav_order: 6
+permalink: /sensors/
 ---
 
-## MQTT overview
+# Sensors & Controls
 
-- **Home Assistant sensors/controls:** created through `ha_mqtt_discoverable` under device **MPC Energy Manager Device** with the prefix `mpc_energy_manager` applied to each `unique_id`.
+MPC Energy creates these entities through MQTT, under the device **MPC Energy Manager Device**. Entity IDs look like `sensor.mpc_energy_manager_device_effective_price`.
 
-- **MPC plot output topic:** `home/mpc/output` (JSON, retained).  
+- [Controls](#controls)
+- [Sensors](#sensors)
+- [Working modes](#working-modes)
+- [Using Effective Price](#using-effective-price)
+- [What counts as excess solar](#what-counts-as-excess-solar)
 
----
+## Controls
 
-## MQTT sensors (Home Assistant discovery)
-
-| HA display name | Unit | Value source / meaning |
+| Entity | Type | Description |
 |---|---|---|
-| Base Load | `w` | Estimated base load as the 20th percentile load value. |
-| Alive Time | `s` | App uptime in seconds. |
-| Working Mode | — | Current operating mode string. |
-| System State | — | Compact summary string: mode, grid flow (with E or I for export or import), price and daily profit. |
-| Effective Price | `c/kWh` | Cost per kWh of running an extra 1 kW load for the next hour: the profit lost over the whole 7 day plan, plus the extra battery wear and demand charge. Use this value to control automations. <br>I.E. Charge the EV if the price is < 10 c/kWh. Use a higher price to turn off than to turn on, as the load itself can change the price. |
-| Feed In Price | `c/kWh` | Current Amber feed-in price. |
-| General Price | `c/kWh` | Current Amber import/general price. |
-| Remaining API Calls | `calls` | Amber API remaining call count. |
-| Max Forecasted 12hr Feed In | `c/kWh` | Forecast max feed-in price in next 12h. |
-| Import Costs Today | `$` | Accumulated import cost today. |
-| Export Profits Today | `$` | Accumulated export profit today. |
-| Net Profits Today | `$` | Net daily profit. (Negative indicates a net cost, excludes daily usage and Amber fees)|
-| Profit Remaining Today | `$` | MPC forecast additional profit remaining for current day. |
-| Profit Tomorrow | `$` | MPC forecast profit for tomorrow. Attributes `day_3_profit` to `day_7_profit` (with `day_N_date`) give the forecast profit for days 3 to 7, where today is day 1. |
-| Excess Solar Remaining Today | `kWh` | Solar left in today's plan that isn't used on site (planned curtailment plus solar export, excluding battery export). Useful for deciding when to run extra loads. See [What counts as excess solar](#what-counts-as-excess-solar). |
-| Excess Solar Tomorrow | `kWh` | Planned excess solar for tomorrow. |
-| Excess Solar Day After Tomorrow | `kWh` | Planned excess solar for the day after tomorrow. |
-| kWh Discharged | `kWh` | Energy required to charge to full. |
-| kWh Remaining | `kWh` | Available stored energy (backup energy excluded). |
-| kWh Required Overnight | `kWh` | Estimated overnight energy requirement (with inflation). |
-| kWh Till Sundown | `kWh` | Estimated required energy until sundown (6pm hard coded). |
-| Average Daily Load | `kWh` | Average daily load estimate (no inflation). |
-| Estimated Price | — | 0/1 style status indicating if Amber failed to provide a real price after it was expected (Their API occasionally fails to get the prices from AEMO). |
-| Curtailment Status | — | 0/1 status if system is curtailing. |
-| Curtailment Limit | — | Curtailment reason and solar kW limit. (This will often be slightly below your inverter limit due to the inverter derating) |
+| **Automatic Control** | Switch | On: MPC Energy controls your system. Off: it keeps planning and updating sensors, but doesn't follow the plan with your battery. [Some optional loads](OPTIONAL_LOADS.md#what-works-when-automatic-control-is-off) are still switched. |
+| **Energy Controller** | Select | `MPC` (recommended) follows the plan. `Safe Mode` stays in Self Consumption. |
+| **Control Mode Override** | Select | Forces a [working mode](#working-modes) for a while, then returns to `Disabled`. Needs Automatic Control on. |
+| **Control Mode Override Duration** | Select | 5, 15, 30, 60, 120, 240 or 360 minutes, or `Till Price Change`. |
 
----
+`Till Price Change` watches the import price for Grid Import, and the feed-in price for other modes. Overrides are cleared by a restart.
 
-## Other MQTT entities (not sensors)
+Each EV also adds these. See [EV](OPTIONAL_LOADS.md#ev) for details.
 
-These are MQTT-discovered controls and are still relevant when auditing MQTT entities:
+| Entity | Type |
+|---|---|
+| **`<EV name>` Charging Mode** | Select |
+| **`<EV name>` Ready By Time** | Select |
+| **`<EV name>` Charge Override** | Select |
+| **`<EV name>` Charge Override Duration** | Select |
 
-- **Switch:** `Automatic Control` this switch allows MPC Energy to control your system, if off, MPC Energy will just read data and plot with no action.
-- **Select:** `Energy Controller` with options `MPC`, `Safe Mode`.
-- **Select:** `Control Mode Override` allows you to manually override the control mode, (this will be set back to disabled once the override has finished).
-- **Select:** `Control Mode Override Duration` sets the duration of the control mode override to 5, 15, 30 or 60 minutes or until the relevant price changes.
-- **Select:** `<EV name> Charge Override` (one per EV load) manually overrides the EV charger: `Full Power`, `Min Power`, `Excess Solar` (charges only from solar that would otherwise be exported, starting once there's enough for the charger's minimum power) or `Off`. It's set back to `Disabled` when the override finishes or the EV is unplugged, and only acts while `Automatic Control` is on.
-- **Select:** `<EV name> Charge Override Duration` sets the duration of the EV charge override, from 15 minutes to 12 hours, or until the EV is unplugged.
----
+## Sensors
+
+### Prices
+
+| Sensor | Unit | Description |
+|---|---|---|
+| **General Price** | c/kWh | Current import price. |
+| **Feed In Price** | c/kWh | Current export price. |
+| **Effective Price** | c/kWh | The real cost of using more power now. See [below](#using-effective-price). |
+| **Max Forecasted 12hr Feed In** | c/kWh | Highest forecast export price in the next 12 hours (the next 7 days for Generic). |
+| **Estimated Price** | 0/1 | `1` while Amber hasn't confirmed the current price. |
+
+### Profit
+Negative means a net cost. Daily supply charges and retailer fees aren't included.
+
+| Sensor | Unit | Description |
+|---|---|---|
+| **Import Costs Today** | $ | Cost of energy imported so far today. |
+| **Export Profits Today** | $ | Earnings from exports so far today. |
+| **Net Profits Today** | $ | Exports minus imports so far today. |
+| **Profit Remaining Today** | $ | Forecast profit for the rest of today. |
+| **Profit Tomorrow** | $ | Forecast for tomorrow. The attributes `day_3_profit` to `day_7_profit`, with `day_3_date` to `day_7_date`, cover later days. Today is day 1. |
+
+### Energy
+
+| Sensor | Unit | Description |
+|---|---|---|
+| **kWh Remaining** | kWh | Stored energy available above the backup SOC. |
+| **kWh Discharged** | kWh | Energy needed to fill the battery to its charge cutoff. |
+| **kWh Required Overnight** | kWh | Forecast household load from now until 6 am. |
+| **kWh Till Sundown** | kWh | Forecast household load from now until 6 pm. |
+| **Average Daily Load** | kWh | Average household load, without debiased optional loads. |
+| **Next Grid Interaction** | kWh | Size of the next planned import or export of at least 0.5 kWh. Always positive. |
+| **Excess Solar Remaining Today** | kWh | Planned spare solar. See [below](#what-counts-as-excess-solar). |
+| **Excess Solar Tomorrow** | kWh | As above, for tomorrow. |
+| **Excess Solar Day After Tomorrow** | kWh | As above, for the day after. |
+
+These load sensors don't include the plan's 20% safety margin.
+
+### Status
+
+| Sensor | Unit | Description |
+|---|---|---|
+| **Working Mode** | – | Current [working mode](#working-modes). |
+| **System State** | – | Summary of mode, grid power (`E` export, `I` import), price and today's profit. |
+| **Curtailment Status** | 0/1 | `1` if solar is likely being curtailed. Sigenergy only, with Remote EMS on. |
+| **Curtailment Limit** | – | What's limiting solar, and at what power. Often slightly below the inverter's limit, to allow for derating. Sigenergy only. |
+| **Alive Time** | s | Time since MPC Energy started. If it stops updating, the app has stopped. |
+| **Remaining API Calls** | calls | Not currently updated. |
+
+## Working modes
+Set by the plan, or by you with **Control Mode Override**.
+
+| Mode | Behaviour | Typically used when |
+|---|---|---|
+| **Self Consumption** | Solar and battery supply the house, and spare solar charges the battery. Imports only if the battery runs out. | Prices are average |
+| **Exporting Excess Solar** | Charges the battery at a limited rate and exports the rest of the solar. | The battery is full, or will easily fill |
+| **Exporting All Solar** | Exports all solar left after supplying the house, rather than charging the battery. Solar above the inverter's limit can still charge it. | Feed-in prices are better now than later |
+| **Dispatching** | Discharges the battery to the grid. | Feed-in prices are high |
+| **Grid Import** | Imports to charge the battery and supply the house. | Import prices are low |
+| **Partial Grid Import** | The grid covers what solar can't, and the battery isn't discharged. | Importing costs less than using the battery |
+| **Solar To Load** | Solar supplies the house only. The battery isn't charged. | Export prices are negative and the battery is better filled later |
+
+In Self Consumption, both import modes and Solar To Load, solar with nowhere else to go is exported unless the feed-in price is negative, in which case it's curtailed.
+
+**Unable to determine** can appear on the plot if part of the plan doesn't match a mode. If it happens now, Self Consumption is used.
+
+## Using Effective Price
+Effective Price is the cost per kWh of running an extra 1 kW load for the next hour. It counts the profit lost over the whole 7 day plan, plus battery wear and any extra demand charge. This makes it better for automations than the import price, which is irrelevant if you're running on solar or battery.
+
+- For example, run the dishwasher when it's below 10 c/kWh.
+- Use a higher price to turn a load off than to turn it on, as the load itself can change the price.
+- For loads MPC Energy can plan itself, use an [optional load](OPTIONAL_LOADS.md) instead.
 
 ## What counts as excess solar
+The **Excess Solar** sensors show forecast solar you could use for something extra without taking it from anything already planned.
 
-The three **Excess Solar** sensors show the forecast solar left over once the MPC plan has used what it needs. This is energy you could use for something extra without taking it from anything already planned.
-
-**Included in excess solar:**
-- Solar the plan exports to the grid, even if you're paid for it.
-- Solar the plan curtails (turns down), e.g. when feed in prices are negative or the export limit is reached.
+**Included:**
+- Solar the plan exports, even if you're paid for it.
+- Solar the plan curtails, e.g. when feed-in prices are negative or the export limit is reached.
 
 **Not included (already taken out):**
-- Forecast household load, including the 20% safety margin added to the load forecast.
+- Household load, including the 20% safety margin.
 - Solar planned to charge the home battery.
-- Planned EV charging and any other optional loads the MPC schedules (hot water and timed loads).
+- Planned optional loads.
 - Energy exported from the home battery.
 
-**EV charging is only taken out when the plan expects to charge the EV:**
-- **Plugged in:** planned charging is taken out. Without Plugged In Forecasting, the plan assumes the EV stays plugged in.
-- **Not plugged in, Plugged In Forecasting off:** no EV charging is planned, so solar the EV could have used counts as excess.
-- **Plugged In Forecasting on:** charging is only planned, and taken out, for times the EV is expected to be plugged in.
-- **EV mode set to `Charging Disabled`:** no EV charging is planned, so nothing is taken out for it.
+**EV charging is only taken out if the plan expects to charge the EV:**
 
-The values change as the solar forecast, prices and plan update. Today's value only covers the rest of the day.
+| Situation | EV charging taken out? |
+|---|---|
+| Plugged in | Yes, assuming it stays plugged in |
+| Not plugged in | No |
+| Plugged In Forecasting on | Only for times it's expected to be plugged in |
+| Charging Disabled | No |
 
----
-
-## Controller options explained (MPC / Safe Mode)
-
-The **Energy Controller** selector exposes three top-level controller options:
-
-- **Safe Mode**: A conservative fallback state that aims to minimise avoidable grid interaction. It does not intentionally export and only imports once the battery is depleted. Use this mode if data quality is poor or controller behaviour appears abnormal.
-- **MPC (Model Predictive Control)**: Solves an optimisation over the forecast horizon (prices, load, solar, constraints) and selects the control plan that optimises expected economic outcome. This is the most primary mode and yeilds the greatest overall performance and is the recommended controller.
-
----
-
-## Working modes explained
-
-The app uses these control modes (shown in the **Working Mode** sensor and in `plan_modes` in the MPC output and accessable in the control mode overrider):
-
-- **Self Consumption**: Supplies house load with solar or battery, prohibits any export and only imports if battery is empty.
-- **Exporting Excess Solar**: Exports surplus solar once battery is charged or when a limited charge rate is desired.
-- **Exporting All Solar**: Exports all solar after supplying the house load.
-- **Dispatching**: Discharges battery deliberately to export to grid when price conditions are favourable.
-- **Grid Import**: Imports from grid (typically to support load and/or charge battery under favourable import pricing)(This can occour during the day when import price < battery discharge cost and solar power < load power).
-- **Solar To Load**: Prohibits export and curtails the solar to match load with no battery charging allowed. (Used when prices are negative)
-
-If the mode cannot be determined for a time slice in the MPC visualisation, it can appear as **Unable to determine** in the control-mode plot legend/order and the system will default to 'Self Consumption'.
-
----
-
-## MPC plot payload data points (`home/mpc/output`)
-
-The MPC publishes one JSON payload used by Streamlit plotting code. Keys and meanings:
-
-| Payload key | Used in plot/dashboard as | Meaning |
-|---|---|---|
-| `Time Index` | X-axis | 5-minute interval timeline. |
-| `Battery Power` | Row 1 line | Battery power (-Charge, +Discharge), kW. |
-| `SOC` | Row 2 line | Battery state of charge trajectory, kWh. |
-| `Grid Net` | Row 1 line | Net grid power (+import / -export), kW. |
-| `Segment Grid Energy` | Row 3 segment bars | Net grid power per import/export segment (+import / -export), kWh. |
-| `Buy Price` | Row 1 right axis | Buy/import prices, c/kWh. |
-| `Sell Price` | Row 1 right axis | Sell/feed-in prices, c/kWh. |
-| `Effective Buy Price` | Optional legend trace | Effective buy prices used by MPC controller (artifically inflated to represent forecast uncertainty). |
-| `Effective Sell Price` | Optional legend trace | Effective sell prices used by MPC (artifically deflated to represent forecast uncertainty). |
-| `Profit Already Today` | Top metric | Realized profit so far today, $. |
-| `Profit Remaining Today` | Top metric | Forecast remaining profit today (Uses real prices not artificial inflated/deflated prices), $.|
-| `Profit Tomorrow` | Top metric | Forecast tomorrow profit (Uses real prices not artificial inflated/deflated prices), $. |
-| `Inverter Power` | Row 1 line | Inverter power, kW. |
-| `Solar Forecast` | Row 1 line | Forecast solar power, kW. |
-| `Solar Used` | Row 1 line | Solar power planned to be used in schedule, kW. |
-| `Load Power` | Row 1 line | Forecast site load power, kW. |
-| `SOC Min` | Row 2 dashed hline | Minimum SOC constraint, kWh. |
-| `SOC Max` | Row 2 dashed hline | Maximum SOC constraint, kWh. |
-| `Control Modes` | Row 3 stepped line + background colors | MPC-derived control mode for each interval. |
-| `Demand tariff` | Row 2 Red Highlight | Demand-window overlays and peak-demand metric (Only for sites with demand tariff). |
-| `Peak Demand`* | Top metric (col 5) | Predicted peak demand in demand window (Only for sites with demand tariff), kW. |
-
-\* Optional keys only added for demand tariff scenarios.
-
----
-
-## Where this is produced/consumed in code
-
-- **Published:** `MPC.py` publishes the output JSON to `home/mpc/output`.
-- **Subscribed:** `webserver.py` subscribes to `home/mpc/output` and stores latest payload in session state.
-- **Rendered:** `web_plot.py` reads the payload keys above to build the three-row Plotly chart and top metrics.
+The values change as the forecasts, prices and plan update.

@@ -1,0 +1,30 @@
+# GitHub Pages site. In the repo's Settings > Pages, deploy from a branch and choose the /docs folder.
+title: MPC Energy
+description: A Home Assistant app that maximises profit from your home battery.
+url: https://4tiernan.github.io
+baseurl: /mpc_energy
+
+remote_theme: just-the-docs/just-the-docs@v0.12.0
+plugins:
+  - jekyll-remote-theme
+  - jekyll-include-cache
+  - jekyll-relative-links
+  - jekyll-seo-tag
+
+defaults:
+  - scope:
+      path: ""
+      type: pages
+    values:
+      layout: default
+
+search_enabled: true
+heading_anchors: true
+back_to_top: true
+back_to_top_text: Back to top
+
+aux_links:
+  GitHub:
+    - https://github.com/4tiernan/mpc_energy
+  Changelog:
+    - https://github.com/4tiernan/mpc_energy/blob/main/mpc_energy/CHANGELOG.md

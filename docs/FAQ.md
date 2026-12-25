@@ -1,32 +1,84 @@
-# Frequently Asked Questions
+---
+title: FAQ & Troubleshooting
+nav_order: 8
+permalink: /faq/
+---
 
-#### 1. How does the MPC Energy App know how much power my house uses to ensure I don't run out of power over night?
-  MPC Energy gets the last few days of your house power consumption through the Sigenergy Local Modbus integration and averages the power consumption to predict your usage. This basic load forecasting is planned on being improved in the future.
+# FAQ & Troubleshooting
 
-#### 2. Can I set a minimum price to dispatch the battery at?
-   Yes, but be carefull, in the configuration there is an entry to set the effective cost of discharging the battery. This value defaults to 7c/kWh which means discharging the battery costs 7c/kWh. This will tell the controller to only use the battery when doing so will provide at least this much benefit. IE if the buy price is below this value, don't use the battery just buy from the grid if solar is insufficent, or if its above this value, selling to the grid is permitted.
+- [Behaviour](#behaviour)
+- [Log messages](#log-messages)
+- [Troubleshooting](#troubleshooting)
+- [Getting help](#getting-help)
 
-#### 3. Its the middle of the day and my battery is almost full, yet the controller is using power from the grid?
-   The controller will always select to supply the load from the cheapest source of energy, solar has a cost of 0c/kWh and the discharging the battery has a user configurable cost (default 7c/kWh). During the middle of the day it is not uncommon to see buy prices below the battery discharge value, so to reduce unnessesary battery wear, the controller will elect to buy power from the grid when solar power is not sufficent to meet the load demand provided the buy price is less than the battery discharge cost.
+## Behaviour
 
-#### 4. The controller dumped all my battery in the afternoon and now its using grid power overnight, why did it do this?
-   The controller will take into account the cost of using power from the grid vs the profit from selling more power. If the Feed In price (sell price) in the afternoon / evening is greater than the General Price (buy price) overnight, the controller sees that it is more profitable to dispatch the battery now and just run on grid overnight, thus describing this behaviour. 
+#### How does it know how much power my house uses?
+It learns from up to 28 days of your load history, separately for each day of the week. Until it has one full day, it uses your **Estimated Daily Load**. Check the forecast on the [Load Energy](DASHBOARD.md#load-energy) page.
 
-Note: If your site is on a demand tarrif, provided you have entered the demand tarrif price ($ / kW peak, not $ / kWh) in the appropriate config entry, the controller will take this into account if it plans on buying power overnight. In order for the controller to plan on buying power during the demand window the sell price must be greater than the expected demand window charge, otherwise it will likely leave just enough energy in the battery to supply the load during the demand window then use from the grid overnight. 
+#### Can I set a minimum price to discharge the battery?
+Indirectly, with **Battery Discharge Cost** on the Plant page. The battery is only used when it's worth at least this much. The default is 7 c/kWh. Setting it too high means the battery is rarely used.
 
-#### 5. The controller forecasts a large profit for the day but it doesn't eventuate. 
-The controller uses the Amber price forecasts to estimate profit remaing today and tomorrow. Unfortunately these forecasts are not very accurate, especially when forecasting more than an hour or so into the future. Thus, unfortunately there is not much we can do to improve this.
+#### Why is it using grid power when my battery is nearly full?
+The import price is probably lower than your Battery Discharge Cost, so buying a little power costs less than the battery wear. This is common in the middle of the day.
 
-#### 6. [ERROR] Able to connect to HA API but the entity 'switch.sigen_plant_remote_ems_controled_by_home_assistant' was not found. Is it disabled?
-This error is caused by an update that occoured in the Sigenergy Integration that renamed this entity id from 'controled' to controlled'. If you come across this issue, please update the 'HA EMS Control Switch Entity' entity id in your MPC's config tab.
+#### Why did it empty my battery in the evening, then import overnight?
+Selling at the evening feed-in price earned more than buying back overnight will cost. If you're on a demand tariff, make sure it's [set up](CONFIGURATION.md#demand-tariff) so the plan avoids importing in the demand window unless it's worth the charge.
 
-#### 7. [WARNING] Amber extrapolated forecast required gap fill.
-This warning means we failed to get all the required data for the MPC plan and we are using default values to stitch the plan together. The default values heavily discorage the MPC from interacting with the grid during these times as we don't know what the prices are. 
+#### Why didn't I make the forecast profit?
+The forecast depends on price forecasts, and Amber's aren't very accurate more than an hour or so ahead. After Amber's forecast ends, past prices are used instead.
 
-#### 8. [ERROR] Exceeded AmazonAWS Amber API request rate limit.
-This error occours when too many devices call the Amber API simultaineously. Since version 5, MPC now calls the Amber API much closer to the predicted price ready time meaning it calls the API at the same time everyone else does. Amber host their API through Amazon's AWS service which explains this error. Luckily there is no rate limiting throttle from this and MPC simply waits 1 second and retry's, it repeats this till a price is returned. 
+#### Why do Amber prices update 30 seconds into each period?
+AEMO sets wholesale prices, and it takes about 30 seconds for each new one to reach Amber. MPC Energy starts checking then.
 
-#### 9. Why does the system update the prices 30 seconds after the price period starts?
-Amber don't set the wholesale prices, the Australian Energy Market Opperator (AEMO) does. As a result, when the time changes from say 11:24:59 to 11:25:00 (HH:MM:SS) the price for the old period is invaild and Amber needs to get a new price from AEMO to pass on to customers. This takes almost exactly 30 seconds, I don't know why its takes them that long, either way we're stuck waiting till 30s after the period starts hence the code only begins to try 30s after the start of the period.
+#### Why isn't my EV or hot water in the plan?
+Check for a notice on the dashboard. The EV may be unplugged, or an entity may be unavailable. For an EV, also check it isn't set to Charging Disabled.
 
-##### Please feel free to pop an issue in with the documentation label if you have issues with something and we can try to improve the docs to help others out who come accross the same issue. 
+#### Why did my EV's charging mode change?
+It returns to Solar Smart each time MPC Energy restarts.
+
+## Log messages
+
+#### `Able to connect to HA API but the entity '...' was not found. Is it disabled?`
+Check the entity is enabled in Home Assistant and spelt correctly in your settings. If it's `switch.sigen_plant_remote_ems_controled_by_home_assistant`, the Sigenergy integration has since corrected the spelling to `controlled`. Update **EMS Control Switch** on the Plant page.
+
+#### `MPC Energy plans 7 days ahead and needs the Solcast Forecast Day 5, 6 and 7 entities`
+Enable them in the Solcast integration, wait a minute, then restart MPC Energy.
+
+#### `Home Assistant's recorder only keeps ... days of history`
+Forecasts still work, but are better with more. See [Recorder history](ONBOARDING.md#recorder-history-recommended).
+
+#### `Amber extrapolated forecast required gap fill`
+Amber didn't return enough data, so [cautious default prices](HOW_IT_WORKS.md#prices) fill the gaps.
+
+#### `Exceeded AmazonAWS Amber API request rate limit`
+Too many people are calling Amber at once. It's harmless, and tries again after 1 second.
+
+#### `No complete-day history found for Flow Power export price entity`
+Yesterday's export prices are needed for the forecast. If you've just installed the Flow Power integration, wait until tomorrow.
+
+#### `The Amber API has specified that you are on a demand tarrif but no demand price has been entered`
+Enter your price under [Demand tariff](CONFIGURATION.md#demand-tariff), then restart the app from its page in Home Assistant.
+
+#### `Buy price is below sell price`
+The import price is raised to 10 c/kWh above the export price for those times, as the plan would otherwise buy and sell at once. Check your prices if you see this often.
+
+## Troubleshooting
+
+| Problem | Try |
+|---|---|
+| **Nothing is being controlled** | Turn on **Automatic Control**, and check **Energy Controller** is set to `MPC`. |
+| **Restart button does nothing** | Some errors, such as a rejected Amber API key, stop the app from responding. Restart it from its page in Home Assistant. |
+| **"Waiting for MQTT data"** | Check the log for errors. The first plan can take a few minutes. |
+| **MQTT login error, or entities missing** | Check the MQTT login on the General page, and that the Mosquitto broker is running. |
+| **"Required entities are missing or unavailable"** | The log lists each one. Check it's enabled, and that your inverter is online. |
+| **Plot values look wrong** | Check **Power Sensor Units** and the sign conventions on the Plant page. |
+| **Changed settings have no effect** | Restart MPC Energy after saving. |
+| **Log level doesn't change** | Set `log_level` in the app's Configuration tab in Home Assistant, then restart. |
+| **App crashes on Proxmox** | Set the virtual machine's CPU type to `host`, not `kvm64`. |
+
+## Getting help
+1. Check the app's **Log** tab. If the app won't start, check the Supervisor log too.
+2. Open a [GitHub issue](https://github.com/4tiernan/mpc_energy/issues) with your version, the relevant log and a screenshot of the plan. Remove API keys and other private details first.
+
+If something in these docs is unclear, open an issue with the documentation label.

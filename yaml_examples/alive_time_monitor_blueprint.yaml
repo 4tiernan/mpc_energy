@@ -36,7 +36,7 @@ action:
   - action: switch.turn_off
     metadata: {}
     target:
-      entity_id: switch.sigen_plant_remote_ems_controled_by_home_assistant
+      entity_id: switch.sigen_plant_remote_ems_controlled_by_home_assistant
     data: {}
     
 mode: single

@@ -1,223 +1,103 @@
-# MPC Energy Onboarding Guide
+---
+title: Onboarding
+nav_order: 2
+permalink: /onboarding/
+---
 
-Welcome to **MPC Energy**, a Home Assistant app that optimizes home battery control based on [Amber](https://www.amber.com.au/) wholesale electricity pricing. This guide will walk you through installation, configuration, and first-time setup.
+# Onboarding Guide
 
-## Prerequisites
-You must use Amber Electric or Flow Power as your electricity retailer to use this app.<br>
-To utilise this Home Assistant App you will need the following accounts:
-* [Amber Electric](https://www.amber.com.au/)  or [Flow Power (Happy Hour plan only)](https://flowpower.com.au/residential/battery-happy-hour-45)
-* [Solcast Home User](https://toolkit.solcast.com.au/register)
+This guide takes you from nothing to a running system. Each setting is explained in [Configuration](CONFIGURATION.md).
 
-Please create these accounts before continuing with the onboarding process.<br><br>
-You will also need [HACS](https://www.hacs.xyz/) setup to install the required integrations
+> ⚠️ **Amber customers: do not add your battery to Amber or sign up to SmartShift.** You will lose the ability to control your battery, and it can take a long time to undo.
 
-## Warning ⚠️: Do not add your battery device to Amber or sign up to the SmartShift automation. This will result in you loosing the ability to control your battery system and it can be a lengthy process to undo.
+## 1️⃣ What You Need
+- A **Sigenergy** or **GoodWe** battery system that Home Assistant can control.
+- A free [Solcast Home User](https://toolkit.solcast.com.au/register) account.
+- [HACS](https://www.hacs.xyz/), to install the integrations below.
+- An electricity plan, one of:
+  - [Amber Electric](https://www.amber.com.au/)
+  - [Flow Power (Happy Hour plan)](https://flowpower.com.au/residential/battery-happy-hour-45)
+  - Any plan with fixed time-of-use prices (the **Generic** retailer)
 
-<br>
+## 2️⃣ Set Up Home Assistant
 
+### MQTT
+Set up the [MQTT integration](https://www.home-assistant.io/integrations/mqtt) and the **Mosquitto broker app** (required). Keep the username and password handy.
 
-## 1️⃣ Amber API (If using Amber)
-Amber Wholesale Prices: Open the [Amber Developer](https://app.amber.com.au/developers/?_gl=1*1szghuy*_gcl_au*ODg1NzE4MjA5LjE3NzEzMTY0NTc.*_ga*MTE1ODI1NDY2Ny4xNzcxMzE2NDU3*_ga_YRCQDZ4F7P*czE3NzEzMTY0NTckbzEkZzEkdDE3NzEzMTY0NTkkajU4JGwwJGgw&_ga=2.115523334.1611969294.1771316457-1158254667.1771316457) tab, you will need to enable developer mode in settings if you haven't already.
+### Solcast (HACS)
+Follow the [Solcast integration instructions](https://github.com/BJReplay/ha-solcast-solar?tab=readme-ov-file#solcast-requirements), then enable the **Forecast Day 3, 4, 5, 6 and 7** entities. MPC Energy won't start without them.
 
-Click the 'Generate a new Token' button, give it a name and take note of the API key. (In some cicumstances it can take up to 4 business days for the api key to begin to funciton and return your site ID)
-
-<br>
-
-## 2️⃣ Required Integrations
-#### Solcast Solar Forecasting (HACS):
-* Follow Instructions Provided [here](https://github.com/BJReplay/ha-solcast-solar?tab=readme-ov-file#solcast-requirements).
-
-##### You will need to enable the following entities in the Solcast Integration:
-* Forecast Day 3
-* Forecast Day 4
-* Forecast Day 5
-* Forecast Day 6
-* Forecast Day 7
-
-If the Day 5, 6 and 7 entities are left empty on the Solar Forecast Configuration page, MPC Energy works them out by changing the day number in your Day 4 entity, and fills them in on that page once it has checked them in Home Assistant. It won't start until it can read all three.
-
-#### Flow-Power-HA Integration (HACS)(If using flow power):
-* Follow Instructions Provided [here](https://github.com/bolagnaise/Flow-Power-HA).
-* You will likely need to add this as a custom repo to HACS to allow HACS to view and download the integration.
-* Please setup using AEMO pricing and enter your exact tariff information otherwise behaviour may be incorrect.
-
-#### Home Assistant MQTT Integration and Mosquitto Broker App: <br>
-* Setup the [MQTT](https://www.home-assistant.io/integrations/mqtt) integration and the **required mosquito broker app**. Keep the MQTT login details handy to enter into the app config.
-
-#### Home Assistant Recorder History (Recommended):<br>
-* The load and EV forecasts learn each day of the week from up to 4 weeks of history, but Home Assistant only keeps 10 days by default. For the best forecasts, add this to your `configuration.yaml` and restart Home Assistant:
+### Recorder history (recommended)
+Forecasts learn from up to 28 days of history, but Home Assistant only keeps 10 by default. Add this to `configuration.yaml` and restart Home Assistant:
 ```yaml
 recorder:
   purge_keep_days: 28
 ```
+This uses more disk space. MPC Energy notifies you if the setting is lower than 28.
 
-#### Sigenergy (HACS):<br>
-* Setup the [Sigenergy](https://github.com/TypQxQ/Sigenergy-Local-Modbus?tab=readme-ov-file) integration.
-* **Note: The controls are disabled by default for saftey, please enable them as per the integration's instructions.**
+### Your battery system
+<details markdown="1">
+<summary><b>Sigenergy</b></summary>
 
-<br>
-<br>
+Install the [Sigenergy integration](https://github.com/TypQxQ/Sigenergy-Local-Modbus?tab=readme-ov-file). Its controls are disabled by default for safety, so follow its instructions to enable them. Then enable these entities:
 
-#### You will need to enable the following entities in the Sigenergy Integration:
-Controls:
-* Remote EMS (Controlled by Home Assistant)
-* Remote EMS Control Mode
+| Section | Entities |
+|---|---|
+| Controls | Remote EMS (Controlled by Home Assistant), Remote EMS Control Mode |
+| Configuration | ESS Backup State of Charge, ESS Charge Cut-Off State of Charge, ESS Max Charging Limit, ESS Max Discharging Limit, Grid Export Limitation, Grid Import Limitation, PV Max Power Limit |
+| Diagnostic | Rated Energy Capacity, Max Active Power, Available Max Charging Capacity, Available Max Discharging Capacity, ESS Rated Charging Power, ESS Rated Discharging Power |
 
-Configuration:
-* ESS Backup State of Charge
-* ESS Charge Cut-Off State of Charge
-* ESS Discharge Cut-Off State of Charge
-* ESS Max Charging Limit
-* ESS Max Discharging Limit
-* Grid Export Limitation
-* Grid Import Limitation
-* PV Max Power Limit
+ESS Discharge Cut-Off State of Charge is only needed for the example dashboards.
+</details>
 
-Diagnostic:
-* Rated Energy Capacity
-* Max Active Power
-* Available Max Charging Capacity
-* Available Max Discharging Capacity
-* ESS Rated Charging Power
-* ESS Rated Discharging Power
+<details markdown="1">
+<summary><b>GoodWe</b></summary>
 
+You need an integration that provides these controls. The [experimental HACS integration](https://github.com/mletenay/home-assistant-goodwe-inverter) is a good place to start; Home Assistant's built-in one may not have them all.
 
+- An **EMS mode** select with the options `auto`, `discharge_pv`, `buy_power`, `sell_power` and `battery_standby`
+- An **EMS power limit** number
+- A **grid export limit** number and its **switch**
 
+You also need daily grid import and export energy sensors (kWh). If your integration doesn't have them, create them with [Utility Meter](https://www.home-assistant.io/integrations/utility_meter/) helpers that reset daily.
+</details>
 
-<br>
+### Your retailer
+- **Amber:** enable developer mode in your Amber settings, open the [Developers page](https://app.amber.com.au/developers/) and generate a token. New keys can take up to 4 business days to start working.
+- **Flow Power:** install the [Flow Power HA integration](https://github.com/bolagnaise/Flow-Power-HA) (you may need to add it to HACS as a custom repository). Use AEMO pricing and enter your exact tariff details. The export price needs to have history from the day before, so MPC Energy may not run until the day after you install it.
+- **Generic:** just have your import and export prices and times ready.
 
-## 3️⃣ Installation
-
-### Add the repository
+## 3️⃣ Install MPC Energy
 [![Open your Home Assistant instance and show the add app repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2F4tiernan%2Fmpc_energy)
-Click the button above or follow the instructions below:
 
-1. Open **Home Assistant → Settings → Add-on Store → ⋮ → Repositories**.
-2. Add the following URL:  `https://github.com/4tiernan/mpc_energy`
-3. Click **Add**.
+1. Click the button above, or go to **Settings → Add-ons (Apps) → Store → ⋮ → Repositories** and add `https://github.com/4tiernan/mpc_energy`.
+2. Find **MPC Energy** in the store and click **Install**. This can take 10+ minutes, especially on a Raspberry Pi.
+3. Enable **Start on boot** and **Watchdog**. You can also enable **Show in sidebar**.
+4. Click **Start**, then **Open Web UI**.
 
-### Install the add-on
+## 4️⃣ Run the Setup Wizard
+Setup is done in the web UI, not the app's Configuration tab. The wizard takes you through each page in order:
 
-1. Find **MPC Energy** in the HA App Store.
-2. Click **Install**.
-3. Wait for the installation to complete, (This can take 10+ minutes, especially on a RPI).
+1. **[General](CONFIGURATION.md#general)**: read the [safety notice](SAFETY.md), accept the risks and enter your MQTT login.
+2. **[Plant](CONFIGURATION.md#plant)**: choose your brand, then check the entities and enter your power limits.
+3. **[Retailer](CONFIGURATION.md#retailer)**: enter your price source, and your demand tariff if you have one.
+4. **[Solar Forecast](CONFIGURATION.md#solar-forecast)**: check the Solcast entities.
+5. **[Optional Loads](OPTIONAL_LOADS.md)**: add an EV, hot water or timed load, or click **Finish Setup** to skip.
 
-<br>
+Save each page, then click **Restart Now** at the end.
 
-## 4️⃣ Configuring the App
-### In the App's Configuration Tab you will find the following settings:<br><br>
-### Risk Acknowledgement:
-After reading the risks associated with use of this app in the [readme](https://github.com/4tiernan/mpc_energy?tab=readme-ov-file#%EF%B8%8F-important-safety-notice), confirm you accept and understand them by switching on the accept terms switch in the configuration tab.
-<br>
+> **Upgrading from 0.7 or earlier?** Click **Sync from HA Options** on the General page to copy your old settings across.
 
-### Credentials:
-Enter your Amber API key, MQTT username and password as setup before.
-<br>
+## 5️⃣ Check It, Then Turn It On
+1. Watch the app's log. The first start can take a few minutes while history is loaded.
+2. Open the dashboard and check the plan looks right for your system. If not, recheck your entities and units.
+3. In Home Assistant, go to **Settings → Devices & Services → MQTT** and open the **MPC Energy Manager Device**.
+4. Turn on **Automatic Control**. It's off after a new install, and **MPC Energy won't control your battery until it's on**.
 
-### Demand Price: 
-If you are on a demand tarrif, please enter the price per kW (not kWh) for peak consumption for the month. Also ensure to enter the start and end times (24hr format, ie '16:00' and '21:00') These values can usually be found through your network opperator, ie, [Energex Tarrif Information](https://www.energex.com.au/manage-your-energy/ways-to-save-for-businesses-and-farms/tariffs/residential-tariffs#:~:text=Residential%20TOU%20Demand%20%26%20Energy%20(NTC3900)2)<br>
+Having trouble? See [Troubleshooting](FAQ.md#troubleshooting).
 
-## If using Amber:
-
-### Amber Site ID: 
-Start the app without configuring this if you don't know your site id. After starting the app check the logs and select your site id from the list returned by amber and enter it in the configuration.
-<br>
-
-## If using Flow Power:
-
-* Enter the import and export price entities that have values in c/kWh.
-* Enter the price forecast entity id with values in c/kWh.
-
-My entites for example are (sensor.flow_power_qld1_import_price, sensor.flow_power_qld1_export_price, sensor.flow_power_qld1_price_forecast)
-
-
-### Battery Discharge Cost:
-If you desire, you may set the battery discharge cost according to the cost of your battery (not solar, inverter or other included system costs) divided by the total discharge energy the battery is warranted for. This ensures the battery will only be used when it makes financial sense to do so. You can set this value higher or lower to adjust the system behaviour though.
-<br>
-
-### Notification Settings:
-* Spike Price Warning Level: Set this to the value of a spike you would like to be notified about that is forecast within the next hour.
-
-* Notification Target: If desired, enter the notification entity ID of your mobile app and MPC will send a notification based on your settings if something occours. 
-
-* Notification Target Option: Use this setting to determine what MPC notifications you would like to be alearted for. Select None or remove your mobile notification entity ID to disable. 
-
-### System Limits:
-Some of the system limits are exposed by the Sigenergy Integration but a few are not.
-
-The PV Max Power Limit is the 'Max. PV power' listed under DC Input for your inverter model: <br>
-[Single Phase](https://www.sigenergy.com/uploads/en_download/1729071058291440.pdf)<br>
-[Three Phase](https://www.sigenergy.com/uploads/en_download/1693469427819336.pdf)<br>
-
-The Max Import Power is limited by your main breaker rating (A - Amps).
-* Single Phase Max Power (kW): (230 X A) / 1000
-* Three Phase Max Power (kW): (3 X 230 X A) / 1000
-
-Round this number down a bit to allow for some headroom, 10% should do, more if you find your breaker is popping.<br>
-
-Examples:
-* Single Phase 63A: 14 kW
-* Single Phase 80A: 17 kW
-* Single Phase 100A: 20 kW
-* Three Phase 32A: 20 kW
-* Three Phase 63A: 40 kW
-* Three Phase 80A: 50 kW
-
-<br>
-The Max Export Power is set by your inverter max AC power or you connection export limit. This is normally 5kW per phase, ie, 5 kW for Single Phase or 15 kW for three phase.
-
-<br><br>
-
-## 5️⃣ Starting the Add-on
-
-1. Open the MPC Energy add-on page.
-2. Enable **Start on boot** and the **watch dog**
-3. Click **Start**.
-4. Verify logs to ensure the app starts correctly, this can take a minute or two.
-5. If the app throws an error regarding an entity, check that the default entity exists and if not correct it according. If the app throws another error check the FAQs and issues to try and resolve, else create a issue to get it looked into.
-
-<br>
-
-## 6️⃣ Data Visualisation
-
-MPC Energy uses **Streamlit** for its web interface:
-
-1. Access via **Open Webui** from the add-on page. Or add it to the sidebar
-2. This interface shows:
-   - Real-time battery, solar, and grid metrics
-   - Forecasted optimization
-3. Validate the plotted data is feasible for your system, if it's not, check all the relevant entities in the configuration.
-
-
-### Sunsynk Power Flow Card
-slipx06 has created a wonderful card to be able to display all relevant data for your energy system. The hacs repo can be found [here](https://github.com/slipx06/sunsynk-power-flow-card) or you can add it to your Home Assitant instance here -> [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=slipx06&repository=sunsynk-power-flow-card&category=plugin)
-
-.<br>
-An example yaml for a Sigenergy system can be found 
-<a href="https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/sunsynk_power_flow_card_example.yaml"  target="_blank" rel="noreferrer noopener">here</a>.
-
-### Example Dashboard
-An example dashboard showing all the relevant MPC Energy App and Sigenergy Integration entites can be found [here](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/mpc_energy_dashboard.yaml).
-
-<br>
-
-
-## 7️⃣ MQTT Discovery
-All the sensors from the app should automatically be discovered by the MQTT integration. Check for a new device in the MQTT integration to see the sensors reported by the MPC Energy app.
-
-**mqtt sensor description**
-
-<br>
-
-## 8️⃣ Troubleshooting
-  
-- **Missing sensors** → verify all entity_ids are correct.  
-- **MQTT not publishing** → check HA broker credentials.  
-- **Streamlit not loading** → check app logs and Supervisor logs.
-
-<br>
-
-## 9️⃣ Support
-- Most of the logs will show in the app's log tab, otherwise look in the home assistant logs and select supervisor rather than core in the top right.
-- GitHub: [https://github.com/4tiernan/mpc_energy](https://github.com/4tiernan/mpc_energy)  
-- Issues: Use the GitHub Issues page for bug reports and feature requests.
+## 6️⃣ Extras
+- **[Example dashboard](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/mpc_energy_dashboard.yaml)** with the main MPC Energy and Sigenergy entities.
+- **[Power flow card example](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/sunsynk_power_flow_card_example.yaml)** for Sigenergy. The example dashboard uses this card too. It needs the [Sunsynk Power Flow Card](https://github.com/slipx06/sunsynk-power-flow-card) by slipx06:
+  [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=slipx06&repository=sunsynk-power-flow-card&category=plugin)
+- **[Offline monitor blueprint](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/alive_time_monitor_blueprint.yaml)** for Sigenergy. It notifies your phone and turns off Remote EMS if MPC Energy stops for 10 minutes. Check the switch entity ID matches yours.

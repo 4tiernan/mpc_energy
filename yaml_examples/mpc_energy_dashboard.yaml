@@ -178,9 +178,6 @@ sections:
           - entity: sensor.mpc_energy_manager_device_average_daily_load
             name:
               type: entity
-          - entity: sensor.mpc_energy_manager_device_base_load
-            name:
-              type: entity
           - entity: sensor.mpc_energy_manager_device_estimated_price
             name:
               type: entity
@@ -203,9 +200,6 @@ sections:
             name:
               type: entity
           - entity: sensor.mpc_energy_manager_device_system_state
-            name:
-              type: entity
-          - entity: sensor.mpc_energy_manager_device_target_discharge_price
             name:
               type: entity
           - entity: sensor.mpc_energy_manager_device_working_mode

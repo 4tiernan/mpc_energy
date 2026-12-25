@@ -15,7 +15,7 @@ from loads.EV_load import EVLoad
 from test_effective_price import make_mpc, mpc_module, solve_plan  # noqa: F401 (mpc_module is a fixture)
 
 CONFIG = {"name": "Tesla", "load_type": "ev", "charger_model": "Tesla API", "capacity_kwh": 60, "max_level_limit": 80, "min_charge_current": 5,
-          "max_charge_current": 32, "level_entity_id": "sensor.soc", "plugged_in_entity_id": "binary_sensor.cable"}
+          "charger_max_current": 32, "car_max_current": 32, "level_entity_id": "sensor.soc", "plugged_in_entity_id": "binary_sensor.cable"}
 
 
 class FakeHA:

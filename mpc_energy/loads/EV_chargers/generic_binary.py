@@ -4,27 +4,33 @@ from mpc_logger import logger
 class GenericBinaryCharger(EVCharger):
     """
     A generic EV charger implementation for binary (On/Off) chargers.
-    It calculates power based on nominal voltage and rated current.
+    It calculates power based on the nominal voltage, and the current and phases that both the charger and the car support.
     """
-    def __init__(self, name, ha, switch_entity_id, nominal_voltage, rated_current, debias_load, plugged_in_entity_id=None, power_entity_id=None):
+    def __init__(self, name, ha, switch_entity_id, nominal_voltage, charger_max_current, car_max_current, charger_three_phase, car_three_phase, debias_load, plugged_in_entity_id=None, power_entity_id=None):
         self.switch_entity_id = switch_entity_id
         self.plugged_in_entity_id = plugged_in_entity_id
         self.power_entity_id = power_entity_id
         self.nominal_voltage = float(nominal_voltage)
-        self.rated_current = float(rated_current)
-        
-        # Power (kW) = (V * I) / 1000
-        self.nominal_power = (self.nominal_voltage * self.rated_current) / 1000.0
+        self.set_limits(charger_max_current, car_max_current, charger_three_phase, car_three_phase)
+        self.update_nominal_power()
         
         super().__init__(name, ha, self.nominal_power, self.nominal_power, debias_load)
         
         self.state = "off"
         self.current_charge_rate_kw = 0.0        
 
+    def update_nominal_power(self):
+        """Power drawn while the switch is on. Changes with guest mode, as the home EV's limits don't apply to a guest EV."""
+        self.available_phases = 3 if self.three_phase_capable else 1
+        self.nominal_power = (self.available_phases * self.nominal_voltage * self.max_charge_current) / 1000.0 # Power (kW) = (phases * V * I) / 1000
+        self.min_charge_power_kw = self.nominal_power
+        self.max_charge_power_kw = self.nominal_power
+
     def update_state(self):
         """
         Update the charger's internal state. 
         """
+        self.update_nominal_power()
         if self.plugged_in_entity_id:
             self.car_plugged_in = self.ha.get_boolean_state(self.plugged_in_entity_id)
         else:

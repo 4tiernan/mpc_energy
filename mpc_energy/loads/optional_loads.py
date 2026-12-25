@@ -408,6 +408,30 @@ class OptionalLoad:
         raise NotImplementedError("Must implement get_results in subclass")
 
 
+def split_ev_limits(item: dict[str, Any]) -> dict[str, Any]:
+    """
+    Convert an EV saved with one combined limit (max_charge_current, three_phase_available) to separate charger and car
+    limits. Both get the old value, so the EV charges as it did before.
+    """
+    if not isinstance(item, dict) or item.get("load_type", "ev") != "ev":
+        return item
+
+    item = dict(item)
+    max_current = item.pop("max_charge_current", None)
+    if max_current is not None:
+        item.setdefault("charger_max_current", max_current)
+        item.setdefault("car_max_current", max_current)
+
+    three_phase = bool(item.pop("three_phase_available", False))
+    if item.get("charger_model") == "Tesla API":
+        three_phase = bool(item.get("three_phase_available_entity_id")) # Was the only way to set three phase
+    elif item.get("charger_model") == "Generic Binary":
+        three_phase = False # Was always single phase
+    item.setdefault("charger_three_phase", three_phase)
+    item.setdefault("car_three_phase", three_phase)
+    return item
+
+
 def load_optional_loads() -> list[dict[str, Any]]:
     path = _storage_path()
     if not os.path.exists(path):
@@ -422,7 +446,7 @@ def load_optional_loads() -> list[dict[str, Any]]:
     if not isinstance(data, list):
         return []
 
-    return data
+    return [split_ev_limits(item) for item in data]
 
 
 def save_optional_loads(load_configs: list[dict[str, Any]]) -> None:

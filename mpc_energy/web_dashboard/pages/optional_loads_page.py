@@ -72,6 +72,21 @@ with tabs[0]:
         refresh_tab_titles()
         st.rerun()
 
+def ev_limit_inputs(row, idx, charger_label="Charger Max Current (A) *"):
+    """Separate charger and car limits. The EV charges at the lower of the two."""
+    c_l1, c_l2 = st.columns(2)
+    row["charger_max_current"] = c_l1.text_input(
+        charger_label, value=str(row.get("charger_max_current", "32.0")), key=f"ev_charger_max_a_{idx}",
+        help="The most the charger can supply per phase. Don't set it higher than its circuit allows. A guest EV can use all of it.",
+    )
+    row["car_max_current"] = c_l2.text_input(
+        "Car Max Current (A) *", value=str(row.get("car_max_current", "32.0")), key=f"ev_car_max_a_{idx}",
+        help="The most your car's onboard AC charger can draw per phase, often 16 A for three phase cars and 32 A for single phase. Not used for a guest EV.",
+    )
+    row["charger_three_phase"] = c_l1.checkbox("Charger is Three Phase", value=bool(row.get("charger_three_phase", False)), key=f"ev_charger_3ph_{idx}")
+    row["car_three_phase"] = c_l2.checkbox("Car is Three Phase", value=bool(row.get("car_three_phase", False)), key=f"ev_car_3ph_{idx}")
+    st.caption("Your car charges at the lower of the two currents, and on three phases only if both support it.")
+
 for idx, row in enumerate(rows):
     with tabs[idx + 1]:
         # Use a subheader inside the tab to show the updated name immediately
@@ -138,10 +153,10 @@ for idx, row in enumerate(rows):
             if row["charger_model"] == "Tesla API":
                 st.write("---")
                 st.caption("Tesla API Specific Configuration")
-                c_t1, c_t2, c_t3 = st.columns(3)
+                c_t1, c_t2 = st.columns(2)
                 row["nominal_ac_voltage"] = c_t1.text_input("Nominal AC Voltage (V) *", value=str(row.get("nominal_ac_voltage", "230.0")), key=f"ev_t_volt_{idx}")
                 row["min_charge_current"] = c_t2.text_input("Min Charge Current (A)", value=str(row.get("min_charge_current", "6.0")), key=f"ev_t_min_a_{idx}")
-                row["max_charge_current"] = c_t3.text_input("Max Charge Current (A) *", value=str(row.get("max_charge_current", "32.0")), key=f"ev_t_max_a_{idx}")
+                ev_limit_inputs(row, idx)
                 c_t4, c_t5 = st.columns(2)
                 row["charge_current_entity_id"] = c_t4.text_input("Charge Current Entity ID *", value=row.get("charge_current_entity_id", ""), key=f"ev_t_cur_ent_{idx}")
                 row["charge_enable_entity_id"] = c_t5.text_input("Charge Enable Entity ID *", value=row.get("charge_enable_entity_id", ""), key=f"ev_t_en_ent_{idx}")
@@ -149,16 +164,16 @@ for idx, row in enumerate(rows):
                 row["power_entity_id"] = c_t6.text_input("Charger Power Entity ID (kW)", value=row.get("power_entity_id", ""), key=f"ev_pent_{idx}")
                 row["plugged_in_entity_id"] = c_t7.text_input("EV Plugged In Entity ID *", value=row.get("plugged_in_entity_id", ""), key=f"ev_avail_{idx}")
                 c_t8, c_t9 = st.columns(2)
-                row["three_phase_available_entity_id"] = c_t8.text_input("Three Phase Available Entity ID", value=row.get("three_phase_available_entity_id", ""), key=f"ev_t_3ph_ent_{idx}")
+                row["three_phase_available_entity_id"] = c_t8.text_input("Three Phase Available Entity ID", value=row.get("three_phase_available_entity_id", ""), key=f"ev_t_3ph_ent_{idx}", help="Reports whether the car is connected to three phases. When set, it's used instead of the Three Phase checkboxes.")
                 row["debias_load"] = c_t9.checkbox("Debias Load", value=row.get("debias_load", True), key=f"ev_debias_{idx}", help="If checked, this load's recent consumption will be subtracted from the site load sensor for MPC forecasting so it is not double-counted.")
 
             elif row["charger_model"] == "SigEnergy AC Charger":
                 st.write("---")
                 st.caption("SigEnergy AC Charger Specific Configuration")
-                c_t1, c_t2, c_t3 = st.columns(3)
+                c_t1, c_t2 = st.columns(2)
                 row["nominal_ac_voltage"] = c_t1.text_input("Nominal AC Voltage (V) *", value=str(row.get("nominal_ac_voltage", "230.0")), key=f"ev_t_volt_{idx}")
                 row["min_charge_current"] = c_t2.text_input("Min Charge Current (A)", value=str(row.get("min_charge_current", "6.0")), key=f"ev_t_min_a_{idx}")
-                row["max_charge_current"] = c_t3.text_input("Max Charge Current (A) *", value=str(row.get("max_charge_current", "32.0")), key=f"ev_t_max_a_{idx}")
+                ev_limit_inputs(row, idx)
                 c_t4, c_t5 = st.columns(2)
                 row["charge_current_entity_id"] = c_t4.text_input("Charge Current Entity ID *", value=row.get("charge_current_entity_id", ""), key=f"ev_t_cur_ent_{idx}")
                 row["charge_enable_entity_id"] = c_t5.text_input("Charge Enable Switch Entity ID (Fallback)", value=row.get("charge_enable_entity_id", ""), key=f"ev_t_en_ent_{idx}", help="Used for older versions of the Sigenergy integration that control the charger run state via a switch entity.")
@@ -168,16 +183,13 @@ for idx, row in enumerate(rows):
                 c_t6, c_t7 = st.columns(2)
                 row["power_entity_id"] = c_t6.text_input("Charger Power Entity ID (kW)", value=row.get("power_entity_id", ""), key=f"ev_pent_{idx}")
                 row["plugged_in_entity_id"] = c_t7.text_input("Charger State Entity ID *", value=row.get("plugged_in_entity_id", ""), key=f"ev_avail_{idx}")
-                c_t8, c_t9 = st.columns(2)
-                row["three_phase_available"] = c_t8.checkbox("Three Phase Available", value=row.get("three_phase_available", False), key=f"ev_t_3ph_{idx}")
-                row["debias_load"] = c_t9.checkbox("Debias Load", value=row.get("debias_load", False), key=f"ev_debias_{idx}", help="If checked, this load's recent consumption will be subtracted from the site load sensor for MPC forecasting so it is not double-counted.")
+                row["debias_load"] = st.checkbox("Debias Load", value=row.get("debias_load", False), key=f"ev_debias_{idx}", help="If checked, this load's recent consumption will be subtracted from the site load sensor for MPC forecasting so it is not double-counted.")
 
             elif row["charger_model"] == "Generic Binary":
                 st.write("---")
                 st.caption("Generic Binary Charger Specific Configuration")
-                c_t1, c_t2 = st.columns(2)
-                row["nominal_ac_voltage"] = c_t1.text_input("Nominal AC Voltage (V) *", value=str(row.get("nominal_ac_voltage", "230.0")), key=f"ev_b_volt_{idx}")
-                row["max_charge_current"] = c_t2.text_input("Rated Current (A) *", value=str(row.get("max_charge_current", "32.0")), key=f"ev_b_max_a_{idx}")
+                row["nominal_ac_voltage"] = st.text_input("Nominal AC Voltage (V) *", value=str(row.get("nominal_ac_voltage", "230.0")), key=f"ev_b_volt_{idx}")
+                ev_limit_inputs(row, idx, charger_label="Charger Rated Current (A) *")
                 c_t3, c_t4 = st.columns(2)
                 row["charge_enable_entity_id"] = c_t3.text_input("Switch Entity ID *", value=row.get("charge_enable_entity_id", ""), key=f"ev_b_sw_ent_{idx}")
                 row["power_entity_id"] = c_t4.text_input("Charger Power Entity ID (kW) [Optional]", value=row.get("power_entity_id", ""), key=f"ev_pent_{idx}")

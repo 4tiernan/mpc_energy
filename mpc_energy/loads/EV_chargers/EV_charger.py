@@ -14,6 +14,8 @@ class EVCharger(ABC):
     """
     # True when the plugged in state comes from the charger itself, so it already detects any EV (including a guest EV).
     plugged_in_entity_is_charger = False
+    # True when the car is controlled rather than the charger, so the home EV's limits always apply.
+    controls_home_car = False
 
     def __init__(self, name: str, ha: HomeAssistantAPI, min_charge_power_kw: float, max_charge_power_kw: float, debias_load: bool):
         self.name = name
@@ -29,6 +31,28 @@ class EVCharger(ABC):
         self.rate_limit_logged = False # Only log the first rate limited control update until a control command is sent
 
         logger.debug(f"Initialized EV Charger '{self.name}' with min_charge_power_kw={self.min_charge_power_kw} kW, max_charge_power_kw={self.max_charge_power_kw} kW, debias_load={self.debias_load}")
+
+    def set_limits(self, charger_max_current: float, car_max_current: float, charger_three_phase: bool, car_three_phase: bool):
+        """Set what the charger and the home EV can each do. Call before super().__init__, as the power limits depend on it."""
+        self.charger_max_current = float(charger_max_current)
+        self.car_max_current = float(car_max_current)
+        self.charger_three_phase = bool(charger_three_phase)
+        self.car_three_phase = bool(car_three_phase)
+
+    @property
+    def car_limits_apply(self) -> bool:
+        """Whether the home EV's limits apply. A guest EV's limits are unknown, so only the charger limits it."""
+        return self.controls_home_car or not getattr(self, "guest_mode", False)
+
+    @property
+    def max_charge_current(self) -> float:
+        """Max current per phase (A): the lower of the charger's and the car's."""
+        return min(self.charger_max_current, self.car_max_current) if self.car_limits_apply else self.charger_max_current
+
+    @property
+    def three_phase_capable(self) -> bool:
+        """Three phase charging needs both the charger and the car to support it."""
+        return self.charger_three_phase and (self.car_three_phase or not self.car_limits_apply)
 
     @property
     def car_plugged_in(self) -> bool:
@@ -110,6 +134,12 @@ def create_charger_instance(config: dict[str, Any], ha: HomeAssistantAPI) -> "EV
     Factory function to create a specific EVCharger instance based on a configuration dictionary.
     """
     charger_model = config.get("charger_model", "")
+    limits = {
+        "charger_max_current": float(config.get("charger_max_current", 0.0) or 0.0),
+        "car_max_current": float(config.get("car_max_current", 0.0) or 0.0),
+        "charger_three_phase": bool(config.get("charger_three_phase", False)),
+        "car_three_phase": bool(config.get("car_three_phase", False)),
+    }
 
     if charger_model == "Tesla API":
         from loads.EV_chargers.teslaAPI_charger import TeslaAPICharger
@@ -119,7 +149,7 @@ def create_charger_instance(config: dict[str, Any], ha: HomeAssistantAPI) -> "EV
             plugged_in_entity_id=config.get("plugged_in_entity_id", ""),
             nominal_ac_voltage=float(config.get("nominal_ac_voltage", 230.0) or 230.0),
             min_charge_current=float(config.get("min_charge_current", 0.0) or 0.0),
-            max_charge_current=float(config.get("max_charge_current", 0.0) or 0.0),
+            **limits,
             power_entity_id=config.get("power_entity_id", ""),
             three_phase_available_entity_id=config.get("three_phase_available_entity_id", ""),
             charge_current_entity_id=config.get("charge_current_entity_id", ""),
@@ -135,9 +165,8 @@ def create_charger_instance(config: dict[str, Any], ha: HomeAssistantAPI) -> "EV
             plugged_in_entity_id=config.get("plugged_in_entity_id", ""),
             nominal_ac_voltage=float(config.get("nominal_ac_voltage", 230.0) or 230.0),
             min_charge_current=float(config.get("min_charge_current", 0.0) or 0.0),
-            max_charge_current=float(config.get("max_charge_current", 0.0) or 0.0),
+            **limits,
             power_entity_id=config.get("power_entity_id", ""),
-            three_phase_available=config.get("three_phase_available", False),
             charge_current_entity_id=config.get("charge_current_entity_id", ""),
             charge_enable_entity_id=config.get("charge_enable_entity_id", ""),
             charger_model=charger_model,
@@ -152,7 +181,7 @@ def create_charger_instance(config: dict[str, Any], ha: HomeAssistantAPI) -> "EV
             ha=ha,
             switch_entity_id=config.get("charge_enable_entity_id", ""),
             nominal_voltage=float(config.get("nominal_ac_voltage", 230.0) or 230.0),
-            rated_current=float(config.get("max_charge_current", 32.0) or 32.0),
+            **limits,
             debias_load=config.get("debias_load", True),
             plugged_in_entity_id=config.get("plugged_in_entity_id", ""),
             power_entity_id=config.get("power_entity_id", "")

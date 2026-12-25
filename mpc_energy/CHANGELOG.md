@@ -1,3 +1,9 @@
+## 1.1.0
+* Split the EV current limit and three phase setting into separate charger and car settings. Existing loads are converted automatically, with both set to the old value. Check them on the Optional Loads page.
+* Guest EVs are now limited by the charger's settings rather than your car's.
+* Generic Binary EV chargers now support three phase.
+* Single phase guest EVs are now detected automatically on three phase SigEnergy chargers, so they're planned at their real charge rate.
+
 ## 1.0.0
 * <font color="red">**Breaking:**</font> Increased the MPC forecast horizon from 72 hours to 7 days. Enable the Solcast `Forecast Day 5`, `Forecast Day 6` and `Forecast Day 7` entities in Home Assistant before updating; MPC Energy won't start without them. They're filled in on the Solar Forecast Configuration page automatically once found.
 * Household load forecast now learns each day of the week separately, from up to 4 weeks of history (previously the last 3 days averaged). Home Assistant keeps 10 days of history by default; <font color="red">increase the recorder's `purge_keep_days` to 28 or more for the best forecast</font>.

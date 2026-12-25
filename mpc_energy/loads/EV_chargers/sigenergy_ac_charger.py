@@ -1,4 +1,5 @@
 from loads.EV_chargers.EV_charger import EVCharger
+from loads.EV_chargers.phase_detection import SinglePhaseDetector
 from loads.EV_load import EVLoad
 from ha_api import HomeAssistantAPI
 from mpc_logger import logger
@@ -18,10 +19,12 @@ class SigEnergyACCharger(EVCharger):
             plugged_in_entity_id: str,
             nominal_ac_voltage: float,
             min_charge_current: float,
-            max_charge_current: float,
+            charger_max_current: float,
+            car_max_current: float,
+            charger_three_phase: bool,
+            car_three_phase: bool,
 
             power_entity_id: str,
-            three_phase_available: bool,
 
             charge_current_entity_id: str,
             charge_enable_entity_id: str,
@@ -35,15 +38,15 @@ class SigEnergyACCharger(EVCharger):
         self.charger_state_entity_id = plugged_in_entity_id
         self.nominal_ac_voltage = nominal_ac_voltage
         self.min_charge_current = min_charge_current
-        self.max_charge_current = max_charge_current
+        self.set_limits(charger_max_current, car_max_current, charger_three_phase, car_three_phase)
 
-        self.available_phases = 3 if three_phase_available else 1
+        self.available_phases = 3 if self.three_phase_capable else 1
         self.min_charge_power_kw = self.available_phases * (self.nominal_ac_voltage * self.min_charge_current) / 1000.0
         self.max_charge_power_kw = self.available_phases * (self.nominal_ac_voltage * self.max_charge_current) / 1000.0
 
         super().__init__(name, ha, self.min_charge_power_kw, self.max_charge_power_kw, debias_load)
 
-        self.three_phase_available = three_phase_available
+        self.phase_detector = SinglePhaseDetector(name)
         self.power_entity_id = power_entity_id
         self.charge_current_entity_id = charge_current_entity_id
         self.charge_enable_entity_id = charge_enable_entity_id
@@ -88,10 +91,29 @@ class SigEnergyACCharger(EVCharger):
         self.car_plugged_in = self.charger_state in self.PLUGGED_IN_STATES
         self.car_charging = self.charger_state in ["charging", "preparing"]
 
-        self.available_phases = 3 if self.three_phase_available else 1
+        self._detect_guest_phases()
+        self.available_phases = 3 if self.three_phase_capable and not self.phase_detector.single_phase else 1
 
         self.min_charge_power_kw = (self.available_phases * self.nominal_ac_voltage * self.min_charge_current) / 1000.0
         self.max_charge_power_kw = (self.available_phases * self.nominal_ac_voltage * self.max_charge_current) / 1000.0
+
+    def _detect_guest_phases(self):
+        """Detect a single phase guest EV from its charge power. The home EV's phases are configured."""
+        if not self.guest_mode:
+            self.phase_detector.reset()
+        elif not self.car_plugged_in:
+            if str(self.charger_state).strip().lower() not in self.NO_DATA_STATES: # Keep the result through a connection dropout
+                self.phase_detector.reset()
+        elif self.charger_state != "charging":
+            self.phase_detector.charging_stopped()
+        elif self.charger_three_phase and self.power_entity_id:
+            try:
+                power_kw = self.ha.get_numeric_state(self.power_entity_id)
+                current = self.ha.get_numeric_state(self.charge_current_entity_id)
+            except Exception as e:
+                logger.debug(f"EV Charger '{self.name}': Can't read the charge power and current to detect the EV's phases: {e}")
+                return
+            self.phase_detector.update(power_kw, current, self.nominal_ac_voltage)
 
     def update(self):
         """

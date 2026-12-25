@@ -3,17 +3,20 @@ import colorlog
 
 import json
 
-with open("/data/options.json") as f:
-    options = json.load(f)
+def load_log_level():
+    """Read the log level set in the Web UI. Falls back to the Home Assistant option until the Web UI settings are first saved."""
+    # Read directly rather than with config_manager, as it imports this logger
+    level = None
+    for path in ("/data/options.json", "/data/mpc_config.json"): # Later files take priority, the same as config_manager
+        try:
+            with open(path) as f:
+                level = json.load(f).get("log_level") or level
+        except (OSError, ValueError, AttributeError):
+            pass # Missing or unreadable. config_manager reports unreadable files
+    return str(level or "info")
 
-def get_entity_id(key, default=None):
-    value = options.get(key, default)
-    if((value == None or value == "") and default == None):
-        raise Exception(f"Missing required configuration: {key}. \n Please ensure this value has been set in the app configuration page and restart the app.") from None
-    return value
 
-
-configured_log_level = get_entity_id("log_level", default="info")
+configured_log_level = load_log_level()
 
 
 # Create a color formatter

@@ -19,6 +19,8 @@ defaults:
       layout: default
 
 search_enabled: true
+search:
+  heading_level: 3 # Split search results at headings down to this level
 heading_anchors: true
 back_to_top: true
 back_to_top_text: Back to top

@@ -1,8 +1,17 @@
-## 1.1.0
+## 2.0.0
+* <font color="red">**Breaking (For existing automations):**</font> `Next Grid Interaction` is now positive for import and negative for export. <font color="red">Check any automations that use it.</font>
 * Split the EV current limit and three phase setting into separate charger and car settings. Existing loads are converted automatically, with both set to the old value. Check them on the Optional Loads page.
 * Guest EVs are now limited by the charger's settings rather than your car's.
 * Generic Binary EV chargers now support three phase.
 * Single phase guest EVs are now detected automatically on three phase SigEnergy chargers, so they're planned at their real charge rate.
+* Fixed the battery being switched to Self Consumption when Amber prices weren't confirmed for 10 minutes, even with Automatic Control off.
+* Fixed the `Remaining API Calls` sensor always showing 0 for Amber.
+* Fixed Timed loads and Generic Binary EV chargers being switched while Automatic Control is off.
+* Generic Binary EV chargers can now be controlled manually while in Charging Disabled mode.
+* Timed loads now work out how long they've run from their switch, so a power entity is no longer needed.
+* Fixed the System Log Level in the Web UI having no effect.
+* Added the Debias Load setting to hot water loads.
+* Added links to the [online docs](https://4tiernan.github.io/mpc_energy/) to each page of the Web UI.
 
 ## 1.0.0
 * <font color="red">**Breaking:**</font> Increased the MPC forecast horizon from 72 hours to 7 days. Enable the Solcast `Forecast Day 5`, `Forecast Day 6` and `Forecast Day 7` entities in Home Assistant before updating; MPC Energy won't start without them. They're filled in on the Solar Forecast Configuration page automatically once found.

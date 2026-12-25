@@ -16,7 +16,7 @@ import queue
 from streamlit_autorefresh import st_autorefresh
 import config_manager
 import const
-from web_dashboard.common import render_sidebar
+from web_dashboard.common import docs_link, render_sidebar
 # Gatekeeper: Redirect to setup if configuration is missing
 next_step = config_manager.get_next_setup_step()
 if next_step:
@@ -89,6 +89,7 @@ h1 {
 
 if(not st.session_state.data_received): # Don't continue if no mqtt data
     st.info("Waiting for MQTT data from MPC Energy. If this message persists for more than a few seconds, check the MPC Energy Log and reload this page.")
+    docs_link("faq/#troubleshooting", "Troubleshooting documentation")
 else:
     # -----------------------------
     # Convert time strings to datetime objects
@@ -100,6 +101,7 @@ else:
         
     import web_dashboard.web_plot as web_plot
     web_plot.plot_mpc_results(st, st.session_state.mpc_output)
+    docs_link("dashboard/#the-plan", "How to read the plan")
 
 
 

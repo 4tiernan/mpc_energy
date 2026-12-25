@@ -8,7 +8,9 @@ permalink: /configuration/
 
 All settings are in the web UI's sidebar. Changes take effect after you click **🔄 Restart MPC Energy**, so you can edit several pages first. Optional loads have [their own page](OPTIONAL_LOADS.md).
 
-Settings saved in the web UI replace those in the app's **Configuration** tab in Home Assistant, which remain only for older installs. The exception is the [log level](#general).
+Settings saved in the web UI replace those in the app's **Configuration** tab in Home Assistant, which remain only for older installs.
+
+**SOC** means state of charge: how full a battery is, in %.
 
 - [General](#general)
 - [Plant](#plant)
@@ -21,8 +23,8 @@ Settings saved in the web UI replace those in the app's **Configuration** tab in
 |---|---|
 | **Risk acknowledgement** | Must be accepted before MPC Energy will run. |
 | **MQTT Username / Password** | Login for your Mosquitto broker. |
-| **Spike Price Warning Level** (c/kWh) | Warns you when the feed-in price is forecast to reach this in the next hour. Use `999` to turn it off. Amber only. |
-| **System Log Level** | `debug`, `info` or `warning`. **Currently, only the `log_level` in the app's Configuration tab in Home Assistant has an effect.** |
+| **Spike Price Warning Level** (c/kWh) | Warns you when the feed-in price is forecast to reach this in the next hour. Use `999` to turn it off. Amber only, as the other retailers' export prices follow the same pattern each day and don't spike. |
+| **System Log Level** | How much detail is written to the app's log. `info` is recommended, `debug` shows the most and `warning` the least. |
 | **Notification Target** | Your phone's notify service, e.g. `notify.mobile_app_pixel_10_pro`. Leave blank for none. |
 | **Notification Types** | What to send to your phone: `none`, `price_spike_warning`, `error_warning` or `both`. |
 
@@ -47,13 +49,20 @@ Both also appear as Home Assistant notifications, whatever the Notification Type
 |---|---|
 | **Plant Brand** | `Sigenergy` or `Goodwe`. |
 | **Estimated Daily Load** (kWh) | Only used until there's at least one full day of load history. |
-| **Battery Discharge Cost** (c/kWh) | The cost of battery wear, 7 by default. Higher values use the battery less. To estimate it, divide the battery's price (without the inverter or solar) by the total energy its warranty covers. |
+| **Battery Discharge Cost** (c/kWh) | The cost of battery wear, 7 by default. Higher values use the battery less. See the [example](#battery-discharge-cost). |
+
+#### Battery discharge cost
+Divide the price of the battery packs (without the inverter or solar) by the total energy their warranty covers.
+
+For example, 5 packs that cost $8,320 in total, each covered for 23.77 MWh:
+- Energy covered: 5 × 23.77 MWh = 118.85 MWh = 118,850 kWh
+- Cost: $8,320 ÷ 118,850 kWh = $0.07 per kWh = **7 c/kWh**
 
 ### Power limits (entity or value)
 
 | Setting | What to enter |
 |---|---|
-| **PV Max Power** | The inverter's maximum DC solar input, not the size of your panels. See "Max. PV power" on the Sigenergy [single phase](https://www.sigenergy.com/uploads/en_download/1729071058291440.pdf) or [three phase](https://www.sigenergy.com/uploads/en_download/1693469427819336.pdf) datasheet. |
+| **PV Max Power** | The inverter's maximum DC solar input, not the size of your panels. See "Max. PV power" on the [Sigenergy datasheet](https://wwwstatic.sigenergy.com/content/assets/uploads/au_download/1762776304777117.pdf). |
 | **Import Max Power** | Based on your main breaker, see below. |
 | **Export Max Power** | Your connection's export limit or the inverter's AC limit, whichever is lower. Often 5 kW per phase. |
 | **Battery Max Discharge / Charge** | The battery's rated power. |
@@ -64,6 +73,7 @@ Both also appear as Home Assistant notifications, whatever the Notification Type
 | Main breaker | Single phase | Three phase |
 |---|---|---|
 | 32 A | – | 20 kW |
+| 40 A | 8 kW | 25 kW |
 | 63 A | 14 kW | 40 kW |
 | 80 A | 17 kW | 50 kW |
 | 100 A | 20 kW | – |
@@ -75,13 +85,24 @@ Both also appear as Home Assistant notifications, whatever the Notification Type
 | **Load, Solar, Battery, Grid Power** | Live power sensors. |
 | **Inverter Power** | Sigenergy only. |
 | **Power Sensor Units** | `kW` or `W`. Applies to all power sensors and control entities on this page. |
-| **Battery / Grid Power Sign Convention** | Whether positive means charging or discharging, and importing or exporting. |
+| **Battery / Grid Power Sign Convention** | Whether your sensors use positive or negative numbers for each direction. See [below](#sign-conventions). |
 | **Battery SOC** (%) | Current state of charge. |
 | **Backup SOC** (entity or %) | The plan won't discharge below this. |
-| **Charge Cutoff SOC** (entity or %) | Used to work out the energy needed to fill the battery. |
-| **Battery Rated Capacity** (entity or kWh) | Total battery size. |
-| **Battery kWh Till Full / Stored Energy** | Sigenergy only. |
+| **Charge Cutoff SOC** (entity or %) | The maximum state of charge the battery will charge to. |
+| **Battery Rated Capacity** (entity or kWh) | Total battery storage capacity in kWh. |
+| **Battery kWh Till Full** | kWh needed until the battery is full. Sigenergy only. |
+| **Battery Stored Energy** | kWh of energy currently stored in the battery. Sigenergy only. |
 | **Daily Import / Export kWh** | Energy totals that reset each day, used for today's profit. |
+
+#### Sign conventions
+Look at each sensor in Home Assistant while you know what the system is doing, then choose the option that matches.
+
+| Sensor | While this is happening | Sensor shows | Choose |
+|---|---|---|---|
+| **Battery** | Charging at 5 kW | `-5` | `- Charge, + Discharge` |
+| **Battery** | Charging at 5 kW | `5` | `+ Charge, - Discharge` |
+| **Grid** | Importing (buying) 3 kW | `3` | `+ Import, - Export` |
+| **Grid** | Importing (buying) 3 kW | `-3` | `- Import, + Export` |
 
 ### Controls
 MPC Energy changes these entities to control the inverter, so don't let another automation change them.
@@ -106,7 +127,7 @@ MPC Energy changes these entities to control the inverter, so don't let another 
 | **Export Price Entity** | `sensor.flow_power_qld1_export_price` |
 | **Price Forecast Entity** | `sensor.flow_power_qld1_price_forecast` |
 
-The import and export price sensors must be in c/kWh or $/kWh.
+The import and export price sensors must be in c/kWh or $/kWh. After you first install the integration, prices can take up to 4 business days to come through.
 
 ### Generic
 For fixed time-of-use tariffs. Enter up to 12 import and 12 export windows, which repeat every day.

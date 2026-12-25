@@ -2,7 +2,7 @@ import streamlit as st
 import json
 import os
 import config_manager
-from web_dashboard.common import render_sidebar
+from web_dashboard.common import docs_link, render_sidebar
 
 CONFIG_PATH = "/data/plant_config.json"
 
@@ -89,6 +89,7 @@ def plant_config_page():
 
     st.title("🏭 Plant Configuration")
     st.write("Configure your hardware brand, entities, and physical plant constraints.")
+    docs_link("configuration/#plant", "Plant settings documentation")
 
     if st.button("Reset Configuration to Defaults", help="Deletes the saved configuration file and reloads default values."):
         if os.path.exists(CONFIG_PATH):
@@ -158,8 +159,8 @@ def plant_config_page():
         with col5:
             bat_soc = st.text_input("Battery SOC Entity (%)", value=get_val("battery_soc_entity_id"))
             backup_soc = st.text_input("Backup SOC (Entity or % value)", value=get_val("backup_soc_entry"))
-            cutoff_soc = st.text_input("Charge Cutoff SOC (Entity or % value)", value=get_val("charge_cutoff_soc_entry"))
-            bat_cap = st.text_input("Battery Rated Capacity (Entity or kWh value)", value=get_val("battery_rated_capacity_entry"))
+            cutoff_soc = st.text_input("Charge Cutoff SOC (Entity or % value)", value=get_val("charge_cutoff_soc_entry"), help="The maximum state of charge the battery will charge to.")
+            bat_cap = st.text_input("Battery Rated Capacity (Entity or kWh value)", value=get_val("battery_rated_capacity_entry"), help="Total battery storage capacity in kWh.")
         with col6:
             bat_till_full = bat_stored = daily_import = daily_export = ""
             if plant_brand == "Sigenergy":

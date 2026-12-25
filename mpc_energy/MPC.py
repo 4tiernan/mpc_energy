@@ -938,10 +938,11 @@ class MPC:
         return [round(kwh, 1) for kwh in excess_kwh]
 
     def calculate_next_grid_interaction_kwh(self, grid_net: List[float]) -> float:
-        """Return the upcoming contiguous import/export interaction energy in kWh, ignoring blips < 0.5 kWh."""
+        """Return the upcoming contiguous interaction energy in kWh (+ import, - export), ignoring blips < 0.5 kWh."""
         interaction = self._get_next_significant_interaction(grid_net)
         if interaction:
-            return round(float(interaction["energy_kwh"]), 2)
+            energy_kwh = round(float(interaction["energy_kwh"]), 2)
+            return energy_kwh if interaction["is_import"] else -energy_kwh
         return 0.0
 
     def _get_next_significant_interaction(self, grid_net: List[float]) -> Optional[Dict[str, Any]]:

@@ -1,11 +1,12 @@
 import streamlit as st
 import config_manager
-from web_dashboard.common import render_sidebar
+from web_dashboard.common import docs_link, render_sidebar
 
 st.set_page_config(page_title="Solar Forecast Configuration", layout="wide", initial_sidebar_state="collapsed")
 render_sidebar()
 
 st.title("☀️ Solar Forecast Configuration")
+docs_link("configuration/#solar-forecast", "Solar forecast settings documentation")
 
 config = config_manager.load_config()
 

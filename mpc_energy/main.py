@@ -424,6 +424,9 @@ def update_sensors(price_data: object) -> None:
     set_sensor_if_changed(ha_mqtt.effective_price_sensor, round(mpc.current_effective_price*100)) 
     set_sensor_if_changed(ha_mqtt.avg_daily_load_sensor, round(plant.avg_daily_load,2))
 
+    if(config_manager.energy_retailer == "amber" and amber.rate_limit_remaining is not None):
+        set_sensor_if_changed(ha_mqtt.amber_api_calls_remaining_sensor, amber.rate_limit_remaining)
+
     curtailment_resp = plant.system_curtailing()
     set_sensor_if_changed(ha_mqtt.curtailment_status_sensor, int(curtailment_resp['curtailing']))
     set_sensor_if_changed(ha_mqtt.curtailment_reason_sensor, curtailment_resp['reason'])
@@ -594,7 +597,8 @@ def main_loop_code() -> None:
             partial_update = True # Make the next update a partial one
             logger.info(f"Prices are estimated, running partial update without price update. Will update prices in {seconds_till_next_update} seconds.")
 
-            if(time.time() - last_real_price_timestamp > 600): # If it's been more than 10 minutes since we've received a real price update, trigger safe mode
+            # If it's been more than 10 minutes since we've received a real price update, trigger safe mode. Never control the plant while automatic control is off
+            if(time.time() - last_real_price_timestamp > 600 and ha_mqtt.automatic_control_switch.state == True):
                 logger.warning("Putting system in safe mode due to lack of real price updates.")
                 plant.self_consumption() # Put the system into safe mode
                 

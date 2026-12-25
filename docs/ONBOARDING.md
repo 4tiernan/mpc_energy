@@ -13,7 +13,7 @@ This guide takes you from nothing to a running system. Each setting is explained
 ## 1️⃣ What You Need
 - A **Sigenergy** or **GoodWe** battery system that Home Assistant can control.
 - A free [Solcast Home User](https://toolkit.solcast.com.au/register) account.
-- [HACS](https://www.hacs.xyz/), to install the integrations below.
+- Home Assistant 2026.11 or newer, to install the integrations below from its built-in **Marketplace** (Settings → Marketplace). On older versions, install them with [HACS](https://www.hacs.xyz/) instead.
 - An electricity plan, one of:
   - [Amber Electric](https://www.amber.com.au/)
   - [Flow Power (Happy Hour plan)](https://flowpower.com.au/residential/battery-happy-hour-45)
@@ -24,8 +24,8 @@ This guide takes you from nothing to a running system. Each setting is explained
 ### MQTT
 Set up the [MQTT integration](https://www.home-assistant.io/integrations/mqtt) and the **Mosquitto broker app** (required). Keep the username and password handy.
 
-### Solcast (HACS)
-Follow the [Solcast integration instructions](https://github.com/BJReplay/ha-solcast-solar?tab=readme-ov-file#solcast-requirements), then enable the **Forecast Day 3, 4, 5, 6 and 7** entities. MPC Energy won't start without them.
+### Solcast
+Install Solcast from the Marketplace and follow the [Solcast integration instructions](https://github.com/BJReplay/ha-solcast-solar?tab=readme-ov-file#solcast-requirements), then enable the **Forecast Day 3, 4, 5, 6 and 7** entities. MPC Energy won't start without them.
 
 ### Recorder history (recommended)
 Forecasts learn from up to 28 days of history, but Home Assistant only keeps 10 by default. Add this to `configuration.yaml` and restart Home Assistant:
@@ -39,7 +39,7 @@ This uses more disk space. MPC Energy notifies you if the setting is lower than 
 <details markdown="1">
 <summary><b>Sigenergy</b></summary>
 
-Install the [Sigenergy integration](https://github.com/TypQxQ/Sigenergy-Local-Modbus?tab=readme-ov-file). Its controls are disabled by default for safety, so follow its instructions to enable them. Then enable these entities:
+From the Marketplace, install the [Sigenergy integration](https://github.com/TypQxQ/Sigenergy-Local-Modbus?tab=readme-ov-file). Its controls are disabled by default for safety, so follow its instructions to enable them. Then enable these entities:
 
 | Section | Entities |
 |---|---|
@@ -47,13 +47,13 @@ Install the [Sigenergy integration](https://github.com/TypQxQ/Sigenergy-Local-Mo
 | Configuration | ESS Backup State of Charge, ESS Charge Cut-Off State of Charge, ESS Max Charging Limit, ESS Max Discharging Limit, Grid Export Limitation, Grid Import Limitation, PV Max Power Limit |
 | Diagnostic | Rated Energy Capacity, Max Active Power, Available Max Charging Capacity, Available Max Discharging Capacity, ESS Rated Charging Power, ESS Rated Discharging Power |
 
-ESS Discharge Cut-Off State of Charge is only needed for the example dashboards.
+State of charge (SOC) is how full the battery is, in %. ESS Discharge Cut-Off State of Charge is only needed for the example dashboards.
 </details>
 
 <details markdown="1">
 <summary><b>GoodWe</b></summary>
 
-You need an integration that provides these controls. The [experimental HACS integration](https://github.com/mletenay/home-assistant-goodwe-inverter) is a good place to start; Home Assistant's built-in one may not have them all.
+You need an integration that provides these controls. The [experimental community integration](https://github.com/mletenay/home-assistant-goodwe-inverter) is a good place to start; Home Assistant's built-in one may not have them all.
 
 - An **EMS mode** select with the options `auto`, `discharge_pv`, `buy_power`, `sell_power` and `battery_standby`
 - An **EMS power limit** number
@@ -64,7 +64,7 @@ You also need daily grid import and export energy sensors (kWh). If your integra
 
 ### Your retailer
 - **Amber:** enable developer mode in your Amber settings, open the [Developers page](https://app.amber.com.au/developers/) and generate a token. New keys can take up to 4 business days to start working.
-- **Flow Power:** install the [Flow Power HA integration](https://github.com/bolagnaise/Flow-Power-HA) (you may need to add it to HACS as a custom repository). Use AEMO pricing and enter your exact tariff details. The export price needs to have history from the day before, so MPC Energy may not run until the day after you install it.
+- **Flow Power:** install the [Flow Power HA integration](https://github.com/bolagnaise/Flow-Power-HA) (you may need to add it to the Marketplace as a custom repository). Use AEMO pricing and enter your exact tariff details. MPC Energy needs a full day of export price history before it can run, and prices can take up to 4 business days to come through.
 - **Generic:** just have your import and export prices and times ready.
 
 ## 3️⃣ Install MPC Energy
@@ -92,12 +92,11 @@ Save each page, then click **Restart Now** at the end.
 1. Watch the app's log. The first start can take a few minutes while history is loaded.
 2. Open the dashboard and check the plan looks right for your system. If not, recheck your entities and units.
 3. In Home Assistant, go to **Settings → Devices & Services → MQTT** and open the **MPC Energy Manager Device**.
-4. Turn on **Automatic Control**. It's off after a new install, and **MPC Energy won't control your battery until it's on**.
+4. Turn on the **[Automatic Control](DESCRIPTION.md#automatic-control)** switch. It's off after a new install, and **MPC Energy won't control your battery until it's on**.
 
 Having trouble? See [Troubleshooting](FAQ.md#troubleshooting).
 
 ## 6️⃣ Extras
 - **[Example dashboard](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/mpc_energy_dashboard.yaml)** with the main MPC Energy and Sigenergy entities.
-- **[Power flow card example](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/sunsynk_power_flow_card_example.yaml)** for Sigenergy. The example dashboard uses this card too. It needs the [Sunsynk Power Flow Card](https://github.com/slipx06/sunsynk-power-flow-card) by slipx06:
-  [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=slipx06&repository=sunsynk-power-flow-card&category=plugin)
+- **[Power flow card example](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/sunsynk_power_flow_card_example.yaml)** for Sigenergy. The example dashboard uses this card too. It needs the [Sunsynk Power Flow Card](https://github.com/slipx06/sunsynk-power-flow-card) by slipx06, which you can install from the Marketplace.
 - **[Offline monitor blueprint](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/alive_time_monitor_blueprint.yaml)** for Sigenergy. It notifies your phone and turns off Remote EMS if MPC Energy stops for 10 minutes. Check the switch entity ID matches yours.

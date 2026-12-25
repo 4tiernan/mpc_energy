@@ -3,12 +3,13 @@ import config_manager
 import json
 import os
 from datetime import datetime
-from web_dashboard.common import render_sidebar
+from web_dashboard.common import docs_link, render_sidebar
 
 st.set_page_config(page_title="Retailer Configuration", layout="wide", initial_sidebar_state="collapsed")
 render_sidebar()
 
 st.title("⚡ Retailer Configuration")
+docs_link("configuration/#retailer", "Retailer settings documentation")
 
 config = config_manager.load_config()
 

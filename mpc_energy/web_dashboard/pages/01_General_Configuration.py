@@ -1,6 +1,6 @@
 import streamlit as st
 import config_manager
-from web_dashboard.common import render_sidebar
+from web_dashboard.common import docs_link, render_sidebar
 import migration
 import const
 
@@ -9,6 +9,7 @@ render_sidebar()
 
 st.title("⚙️ General Configuration")
 st.write("Configure core system settings, safety acknowledgements, and connectivity.")
+docs_link("configuration/#general", "General settings documentation")
 
 if st.button("🔄 Sync from HA Options", help="Imports settings from the Home Assistant Add-on configuration tab into the new Web UI format. Use this if you have settings in config.yaml that aren't showing here."):
     migration.migrate_config()
@@ -21,6 +22,7 @@ with st.form("general_settings"):
     st.subheader("⚠️ Safety & Risk Acknowledgement")
     accepted = st.checkbox("I acknowledge and accept the risks associated with the use of this software as outlined in the documentation.", 
                            value=config.get("accepted_risks", False))
+    docs_link("safety/", "Read the safety notice")
     
     st.subheader("🌐 MQTT Credentials")
     st.info("Provide the credentials for your Home Assistant MQTT broker (Mosquitto).")
@@ -29,9 +31,9 @@ with st.form("general_settings"):
     
     st.subheader("🔔 Notifications & Logging")
     col1, col2 = st.columns(2)
-    spike_level = col1.number_input("Spike Price Warning Level (c/kWh)", value=int(config.get("spike_price_warning_level", 50)), help="Set a feed in price threshold to receive notifications when the forecasted feed in price is expected to spike.")
+    spike_level = col1.number_input("Spike Price Warning Level (c/kWh)", value=int(config.get("spike_price_warning_level", 50)), help="Set a feed in price threshold to receive notifications when the forecasted feed in price is expected to spike. Amber only.")
     log_levels = ["debug", "info", "warning"]
-    log_level = col2.selectbox("System Log Level", log_levels, index=log_levels.index(config.get("log_level", "info")))
+    log_level = col2.selectbox("System Log Level", log_levels, index=log_levels.index(config.get("log_level", "info")), help="How much detail is written to the app's log. Takes effect after restarting MPC Energy.")
     
     notification_target = st.text_input(
         "Notification Target (Mobile App Entity ID)", 

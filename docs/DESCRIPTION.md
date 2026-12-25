@@ -8,6 +8,8 @@ permalink: /sensors/
 
 MPC Energy creates these entities through MQTT, under the device **MPC Energy Manager Device**. Entity IDs look like `sensor.mpc_energy_manager_device_effective_price`.
 
+**SOC** means state of charge: how full a battery is, in %.
+
 - [Controls](#controls)
 - [Sensors](#sensors)
 - [Working modes](#working-modes)
@@ -18,13 +20,20 @@ MPC Energy creates these entities through MQTT, under the device **MPC Energy Ma
 
 | Entity | Type | Description |
 |---|---|---|
-| **Automatic Control** | Switch | On: MPC Energy controls your system. Off: it keeps planning and updating sensors, but doesn't follow the plan with your battery. [Some optional loads](OPTIONAL_LOADS.md#what-works-when-automatic-control-is-off) are still switched. |
+| **Automatic Control** | Switch | The main on/off switch for MPC Energy. See [below](#automatic-control). |
 | **Energy Controller** | Select | `MPC` (recommended) follows the plan. `Safe Mode` stays in Self Consumption. |
 | **Control Mode Override** | Select | Forces a [working mode](#working-modes) for a while, then returns to `Disabled`. Needs Automatic Control on. |
 | **Control Mode Override Duration** | Select | 5, 15, 30, 60, 120, 240 or 360 minutes, or `Till Price Change`. |
 
 `Till Price Change` watches the import price for Grid Import, and the feed-in price for other modes. Overrides are cleared by a restart.
 
+### Automatic Control
+Find this switch in Home Assistant under **Settings → Devices & Services → MQTT → MPC Energy Manager Device**. It's off after a new install.
+
+- **On:** MPC Energy controls your battery and [optional loads](OPTIONAL_LOADS.md) to follow the plan.
+- **Off:** MPC Energy keeps planning and updating its sensors, but doesn't follow the plan. Your battery and optional loads stay as they were, so set them how you want them.
+
+### EV controls
 Each EV also adds these. See [EV](OPTIONAL_LOADS.md#ev) for details.
 
 | Entity | Type |
@@ -66,7 +75,7 @@ Negative means a net cost. Daily supply charges and retailer fees aren't include
 | **kWh Required Overnight** | kWh | Forecast household load from now until 6 am. |
 | **kWh Till Sundown** | kWh | Forecast household load from now until 6 pm. |
 | **Average Daily Load** | kWh | Average household load, without debiased optional loads. |
-| **Next Grid Interaction** | kWh | Size of the next planned import or export of at least 0.5 kWh. Always positive. |
+| **Next Grid Interaction** | kWh | The next planned import or export of at least 0.5 kWh. Positive for import, negative for export. |
 | **Excess Solar Remaining Today** | kWh | Planned spare solar. See [below](#what-counts-as-excess-solar). |
 | **Excess Solar Tomorrow** | kWh | As above, for tomorrow. |
 | **Excess Solar Day After Tomorrow** | kWh | As above, for the day after. |
@@ -82,7 +91,7 @@ These load sensors don't include the plan's 20% safety margin.
 | **Curtailment Status** | 0/1 | `1` if solar is likely being curtailed. Sigenergy only, with Remote EMS on. |
 | **Curtailment Limit** | – | What's limiting solar, and at what power. Often slightly below the inverter's limit, to allow for derating. Sigenergy only. |
 | **Alive Time** | s | Time since MPC Energy started. If it stops updating, the app has stopped. |
-| **Remaining API Calls** | calls | Not currently updated. |
+| **Remaining API Calls** | calls | How many more requests Amber will accept before its limit resets. Amber only, `0` for other retailers. |
 
 ## Working modes
 Set by the plan, or by you with **Control Mode Override**.

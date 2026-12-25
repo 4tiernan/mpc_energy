@@ -29,4 +29,4 @@ This app will, by design, use your battery to try to decrease electricity costs.
 * Monitoring behaviour
 * Ensuring any values configured are reasonable and safe
 
-The software is provided as-is, without warranty of any kind.
+The software is provided as-is, without warranty of any kind. **MPC Energy and its developers are not responsible for any loss or damage caused by its use.**

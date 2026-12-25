@@ -1,0 +1,11 @@
+<script>
+  /* Open links in new tabs, except the sidebar menu and links to a heading on the same page.
+     Use only block comments here, as the theme puts the whole page on one line. */
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll(".main-content a[href], .aux-nav a[href]").forEach(function (link) {
+      if (link.host === location.host && link.pathname === location.pathname) return;
+      link.target = "_blank";
+      link.rel = "noopener";
+    });
+  });
+</script>

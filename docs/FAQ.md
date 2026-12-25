@@ -13,54 +13,84 @@ permalink: /faq/
 
 ## Behaviour
 
-#### How does it know how much power my house uses?
+### How does it know how much power my house uses?
 It learns from up to 28 days of your load history, separately for each day of the week. Until it has one full day, it uses your **Estimated Daily Load**. Check the forecast on the [Load Energy](DASHBOARD.md#load-energy) page.
 
-#### Can I set a minimum price to discharge the battery?
+---
+
+### Can I set a minimum price to discharge the battery?
 Indirectly, with **Battery Discharge Cost** on the Plant page. The battery is only used when it's worth at least this much. The default is 7 c/kWh. Setting it too high means the battery is rarely used.
 
-#### Why is it using grid power when my battery is nearly full?
+---
+
+### Why is it using grid power when my battery is nearly full?
 The import price is probably lower than your Battery Discharge Cost, so buying a little power costs less than the battery wear. This is common in the middle of the day.
 
-#### Why did it empty my battery in the evening, then import overnight?
+---
+
+### Why did it empty my battery in the evening, then import overnight?
 Selling at the evening feed-in price earned more than buying back overnight will cost. If you're on a demand tariff, make sure it's [set up](CONFIGURATION.md#demand-tariff) so the plan avoids importing in the demand window unless it's worth the charge.
 
-#### Why didn't I make the forecast profit?
-The forecast depends on price forecasts, and Amber's aren't very accurate more than an hour or so ahead. After Amber's forecast ends, past prices are used instead.
+---
 
-#### Why do Amber prices update 30 seconds into each period?
+### Why didn't I make the forecast profit?
+The profit forecast relies on three others: your retailer's price forecast, the solar forecast and your household load forecast. If any of them turns out different, so will your profit.
+
+Prices are often the biggest cause on Amber. Its forecasts aren't very accurate more than an hour or so ahead, and once they end, past prices are used instead.
+
+---
+
+### Why do Amber prices update 30 seconds into each period?
 AEMO sets wholesale prices, and it takes about 30 seconds for each new one to reach Amber. MPC Energy starts checking then.
 
-#### Why isn't my EV or hot water in the plan?
+---
+
+### Why isn't my EV or hot water in the plan?
 Check for a notice on the dashboard. The EV may be unplugged, or an entity may be unavailable. For an EV, also check it isn't set to Charging Disabled.
 
-#### Why did my EV's charging mode change?
+---
+
+### Why did my EV's charging mode change?
 It returns to Solar Smart each time MPC Energy restarts.
 
 ## Log messages
 
-#### `Able to connect to HA API but the entity '...' was not found. Is it disabled?`
+### `Able to connect to HA API but the entity '...' was not found. Is it disabled?`
 Check the entity is enabled in Home Assistant and spelt correctly in your settings. If it's `switch.sigen_plant_remote_ems_controled_by_home_assistant`, the Sigenergy integration has since corrected the spelling to `controlled`. Update **EMS Control Switch** on the Plant page.
 
-#### `MPC Energy plans 7 days ahead and needs the Solcast Forecast Day 5, 6 and 7 entities`
+---
+
+### `MPC Energy plans 7 days ahead and needs the Solcast Forecast Day 5, 6 and 7 entities`
 Enable them in the Solcast integration, wait a minute, then restart MPC Energy.
 
-#### `Home Assistant's recorder only keeps ... days of history`
+---
+
+### `Home Assistant's recorder only keeps ... days of history`
 Forecasts still work, but are better with more. See [Recorder history](ONBOARDING.md#recorder-history-recommended).
 
-#### `Amber extrapolated forecast required gap fill`
+---
+
+### `Amber extrapolated forecast required gap fill`
 Amber didn't return enough data, so [cautious default prices](HOW_IT_WORKS.md#prices) fill the gaps.
 
-#### `Exceeded AmazonAWS Amber API request rate limit`
+---
+
+### `Exceeded AmazonAWS Amber API request rate limit`
 Too many people are calling Amber at once. It's harmless, and tries again after 1 second.
 
-#### `No complete-day history found for Flow Power export price entity`
-Yesterday's export prices are needed for the forecast. If you've just installed the Flow Power integration, wait until tomorrow.
+---
 
-#### `The Amber API has specified that you are on a demand tarrif but no demand price has been entered`
+### `No complete-day history found for Flow Power export price entity`
+A full day of past export prices is needed for the forecast. If you've just installed the Flow Power integration, prices can take up to 4 business days to come through, then MPC Energy needs a full day of them.
+
+---
+
+### `The Amber API has specified that you are on a demand tarrif but no demand price has been entered`
 Enter your price under [Demand tariff](CONFIGURATION.md#demand-tariff), then restart the app from its page in Home Assistant.
 
-#### `Buy price is below sell price`
+---
+
+### `Buy price is below sell price`
 The import price is raised to 10 c/kWh above the export price for those times, as the plan would otherwise buy and sell at once. Check your prices if you see this often.
 
 ## Troubleshooting
@@ -74,7 +104,6 @@ The import price is raised to 10 c/kWh above the export price for those times, a
 | **"Required entities are missing or unavailable"** | The log lists each one. Check it's enabled, and that your inverter is online. |
 | **Plot values look wrong** | Check **Power Sensor Units** and the sign conventions on the Plant page. |
 | **Changed settings have no effect** | Restart MPC Energy after saving. |
-| **Log level doesn't change** | Set `log_level` in the app's Configuration tab in Home Assistant, then restart. |
 | **App crashes on Proxmox** | Set the virtual machine's CPU type to `host`, not `kvm64`. |
 
 ## Getting help

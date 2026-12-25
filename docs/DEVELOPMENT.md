@@ -60,7 +60,7 @@ Each plan is published as retained JSON to `home/mpc/output`. Lists have one val
 |---|---|---|
 | `time_index` | – | Start of each step, ISO 8601 |
 | `battery_power` | kW | + discharge, − charge |
-| `soc` | kWh | Home battery energy, with one extra end value |
+| `soc` | kWh | Home battery state of charge (SOC), with one extra end value |
 | `grid_net` | kW | + import, − export |
 | `inverter_power` | kW | + output to AC, − charging from AC |
 | `solar_forecast`, `solar_used` | kW | Available and used solar |
@@ -97,8 +97,6 @@ pip install -r mpc_energy/requirements.txt pytest
 PYTHONPATH=mpc_energy python -m pytest tests
 ```
 In PowerShell, run `$env:PYTHONPATH = "mpc_energy"` first instead. Some tests can't find the app's modules without it.
-
-The logger reads `/data/options.json` when it's imported, so create that file containing `{}` first. On Windows it's `C:\data\options.json`.
 
 ## Versions
 Work happens on the `dev` branch and is released from `main`. Versions are `MAJOR.MINOR.DEV`:

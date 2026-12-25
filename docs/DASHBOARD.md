@@ -35,7 +35,7 @@ The dashboard refreshes after each 5 minute price update.
 | Row | Shows |
 |---|---|
 | **1. Power and price** | Battery (+ discharge, − charge), load, each optional load, available and used solar, inverter, and grid (+ buy, − sell) in kW. Buy and sell prices are on the right axis in c/kWh. |
-| **2. State of charge** | Home battery in kWh, with dashed lines for its limits. EV charge, tank level and tank temperature are on the right axis. Demand windows are red. |
+| **2. State of charge (SOC)** | How full each battery or tank is. Home battery in kWh, with dashed lines for its limits. EV charge, tank level and tank temperature are on the right axis. Demand windows are red. |
 | **3. Control mode** | The planned [working mode](DESCRIPTION.md#working-modes), with grid energy for each block (green for export, red for import). Hover to see its profit. |
 
 - **Load** includes the planned optional loads and the 20% safety margin.

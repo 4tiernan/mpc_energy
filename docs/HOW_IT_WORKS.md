@@ -38,7 +38,12 @@ The plan adds **20%** to the household load, so you don't run out overnight. For
 If Amber data is missing, 50 c/kWh import and −10 c/kWh export are used, which discourages using the grid at those times.
 
 ### Price uncertainty
-Distant prices are less reliable, so the plan adjusts them to favour acting sooner. Reported profits use the real prices.
+The plan slightly adjusts future prices to decide whether to act now or wait. Reported profits use the real prices.
+
+- **Amber: act sooner.** Prices change quickly, so when there's a good price the plan jumps on it rather than hoping it lasts.
+- **Flow Power and Generic: import later.** Prices barely change in the near future, so there's little to gain by importing early. Your home may also use more power than forecast, so buying too early could leave you short. It's better to wait and see how much you need.
+
+Flow Power exports are still slightly favoured sooner, and Generic exports aren't adjusted.
 
 | Retailer | Import price | Export price | Limit |
 |---|---|---|---|
@@ -55,7 +60,7 @@ It minimises the total of:
 
 It also gets a small reward for having a full battery at the end of the solar day, today and tomorrow.
 
-It stays within your power limits, never plans to go below the backup SOC, and allows for 5% losses when charging and again when discharging.
+It stays within your power limits, never plans to go below the backup SOC (state of charge, how full the battery is), and allows for 5% losses when charging and again when discharging.
 
 > The demand charge is based only on the plan. It doesn't know about a peak you've already reached this month.
 
@@ -64,7 +69,7 @@ It stays within your power limits, never plans to go below the backup SOC, and a
 | Problem | Response |
 |---|---|
 | An error occurs | Switches to Self Consumption if Automatic Control is on, then tries again after 30 seconds |
-| Amber's price isn't confirmed | Checks again every 5 seconds, and switches to Self Consumption after 10 minutes |
+| Amber's price isn't confirmed | Checks again every 5 seconds, and switches to Self Consumption after 10 minutes if Automatic Control is on |
 | An optional load is unavailable | It's left out of the plan and the dashboard tells you |
 | The plan can't be solved | Tries again without optional loads |
 | Home Assistant is unreachable | Tries again every 30 seconds |

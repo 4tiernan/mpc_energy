@@ -33,22 +33,36 @@ class TimedLoad(OptionalLoad):
         self.current_power_kw = 0.0
         self.remaining_runtime_needed = 0.0
         self.target_state = False
+        self.switch_update_due = False # True when a new plan's target state hasn't been sent to the switch yet
+
+    def _switch_run_time_hours(self) -> float:
+        """Hours the switch has been on during the current cycle window."""
+        end = datetime.datetime.now(self.local_tz)
+        start = end - datetime.timedelta(hours=self.cycle_hours)
+        history = self.ha.get_history(self.switch_entity_id, start_time=start, end_time=end, type=str)
+        on_time = datetime.timedelta()
+        for i, reading in enumerate(history):
+            if str(reading.state).strip().lower() == "on":
+                until = history[i + 1].time if i + 1 < len(history) else end # A state holds until the next one
+                on_time += max(min(until, end) - max(reading.time, start), datetime.timedelta())
+        return on_time.total_seconds() / 3600.0
+
+    def _power_run_time_hours(self) -> float:
+        """Hours the measured power was above 40% of the rated power during the current cycle window."""
+        history = self.get_historical_power(hours=self.cycle_hours)
+        if not history:
+            return 0.0
+        threshold = self.power_kw * 0.4
+        return sum(1 for b in history if b.avg_state is not None and b.avg_state > threshold) * (5 / 60.0) # 5 minute bins
 
     def update_data(self) -> None:
         """Calculate remaining runtime needed in the sliding window using HA history."""
-        # Fetch history for the specified cycle window
-        hist_power = self.get_historical_power(hours=self.cycle_hours)
-        
-        if hist_power:
-            # Count bins where power was active (> 40% of rated power)
-            threshold = self.power_kw * 0.4
-            active_bins = sum(1 for b in hist_power if b.avg_state is not None and b.avg_state > threshold)
-            # Each bin in the historical power request is 5 minutes
-            run_time_hours = active_bins * (5 / 60.0)
-        else:
-            run_time_hours = 0.0
-            
-        self.remaining_runtime_needed = max(0.0, self.run_duration_hours - run_time_hours)
+        # The power entity is only needed to measure the runtime of a load that has no switch
+        run_time_hours = self._switch_run_time_hours() if self.switch_entity_id else self._power_run_time_hours()
+
+        # Round to whole 5 minute plan steps, as a shorter remainder is too small a part of a step to turn the switch on
+        remaining_hours = round((self.run_duration_hours - run_time_hours) * 12) / 12
+        self.remaining_runtime_needed = max(0.0, remaining_hours)
         
         if self.power_entity_id:
             try:
@@ -100,18 +114,23 @@ class TimedLoad(OptionalLoad):
         
         p_res = [round(float(x), 2) for x in p_vals.tolist()]
         self.target_state = p_res[0] > (self.power_kw * 0.4)
-        
-        if self.switch_entity_id:
-            try:
-                self.ha.set_switch_state(self.switch_entity_id, self.target_state)
-            except Exception as e:
-                logger.error(f"TimedLoad '{self.name}': Failed to set switch '{self.switch_entity_id}': {e}")
+        self.switch_update_due = True # Sent by update_control, which only runs while Automatic Control is on
 
         return {
             "power": p_res,
             "raw_power": p_res,
             "soc_percent": [100.0 if x > (self.power_kw * 0.4) else 0.0 for x in p_res]
         }
+
+    def update_control(self) -> None:
+        """Set the switch once for each new plan. Only called while Automatic Control is on."""
+        if not self.switch_entity_id or not self.switch_update_due:
+            return
+        self.switch_update_due = False
+        try:
+            self.ha.set_switch_state(self.switch_entity_id, self.target_state)
+        except Exception as e:
+            logger.error(f"TimedLoad '{self.name}': Failed to set switch '{self.switch_entity_id}': {e}")
 
     @classmethod
     def from_dict(cls, item: dict[str, Any]) -> "TimedLoad | None":

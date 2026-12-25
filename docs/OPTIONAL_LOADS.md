@@ -8,6 +8,8 @@ permalink: /optional-loads/
 
 Optional loads are devices MPC Energy plans alongside your battery. Add them on the **Optional Loads** page, then restart. Each needs a unique name, and fields marked * are required.
 
+**SOC** means state of charge: how full a battery is, in %.
+
 - [EV](#ev)
 - [Hot Water](#hot-water)
 - [Timed](#timed)
@@ -16,17 +18,21 @@ Optional loads are devices MPC Energy plans alongside your battery. Add them on 
 
 | Setting | Description |
 |---|---|
-| **Charge / Run Reward** (c/kWh) | What running the load is worth to you. Higher values run it more often, even at higher prices. |
-| **Debias Load** | Turn on if your plant's load power sensor includes this device. Its use is then taken out of the household forecast so it isn't counted twice. Needs a power entity. For hot water it's on automatically for loads you add on this page, with no setting shown. |
+| **Charge / Run Reward** (c/kWh) | What running the load is worth to you. As well as any running it needs, the load runs when electricity costs **less** than this. For example, at 10 c/kWh it runs when the import price is below 10 c/kWh, or on solar you'd be paid less than 10 c/kWh to export. `0` means it only runs as much as it needs to. |
+| **Debias Load** | Turn on if this device's power consumption is included in your whole house power consumption. See [below](#debias-load). |
 
-### What works when Automatic Control is off
+### Debias Load
+This takes the device's use out of the household load forecast, so it isn't counted twice. It needs a power entity.
 
-| Load | Controlled? |
-|---|---|
-| Tesla API and SigEnergy chargers, hot water | No |
-| ⚠️ **Generic Binary EV charger, Timed loads** | **Yes, their switch is still turned on and off to follow the plan** |
+- **Turn it on** if the house power goes up when the device runs. For example, your hot water turns on and the house power consumption goes up by its rated power.
+- **Turn it off** if it doesn't. For example, you charge your EV and the house power doesn't go up by the EV's charging power.
 
-To stop a Generic Binary charger or Timed load being switched, delete the load. For a Timed load, you can instead clear its Switch Entity ID.
+Usually, EV chargers are the only devices that should have this off.
+
+### When Automatic Control is off
+**Automatic Control** is the main on/off switch for MPC Energy. It's a [switch entity in Home Assistant](DESCRIPTION.md#automatic-control), on the **MPC Energy Manager Device** under the MQTT integration.
+
+While it's off, your optional loads are still planned but never switched. Each one **stays as it was**, so a device that was on stays on until you turn it off.
 
 ---
 
@@ -49,17 +55,18 @@ Set with the `<EV name> Charging Mode` select in Home Assistant.
 
 | Mode | Behaviour |
 |---|---|
-| **Charging Disabled** | No charging is planned. |
-| **Solar Smart** (default) | Charges when it's cheapest or sunniest. |
-| **Ready by Time** | Reaches Max SOC by the `<EV name> Ready By Time` select, or 7 am if that's `NA`. |
+| **Charging Disabled** | No charging is planned, and MPC Energy leaves the charger alone. Use this to control the charger yourself without MPC Energy overriding you. |
+| **Solar Smart** (default) | Charges when it's cheapest and most optimal to do so, factoring in all constraints. |
+| **Ready by Time** | Charges the car to the Max SOC by the time set in the `<EV name> Ready By Time` select, or 7 am if that's `NA`. |
 | **Force On** | Charges at full power to Max SOC. |
 | **Guest Solar Smart** | Solar Smart for a visitor's EV. |
 | **Guest Force On** | Full power for a visitor's EV. |
 
 - **The mode returns to Solar Smart, and the time to `NA`, each time MPC Energy restarts.**
+- **Charging Disabled:** if the EV is charging when you select this, a Generic Binary charger is stopped once. Other chargers carry on as they were, so check yours.
 - Within 5% of Max SOC, the charger is held at its minimum power.
 - **Guest modes** ignore your EV's SOC and assume the visitor's EV is empty and the same size as yours. It's assumed to be plugged in unless you have a SigEnergy charger, which can detect it. A Tesla API charger can't charge a guest, as it controls your car and not the charger.
-- **Single phase guests** are detected on a three phase SigEnergy charger after about 90 seconds of charging, and planned at their real rate until unplugged. Needs the Power Entity. Until then, three phases are assumed.
+- **Single phase guests** are detected on a three phase SigEnergy charger after about 90 seconds of charging, and planned at their real rate until unplugged. Until then, three phases are assumed. This works by measuring the charge power, so the **Charger Power Entity** must be set.
 
 ### Charge override
 Use the `<EV name> Charge Override` select to take over for a while. It needs **Automatic Control** to be on.
@@ -103,8 +110,9 @@ All need a **Nominal AC Voltage** and the [limits above](#charger-and-car-limits
 | **Charge Current Entity** | Required | Required | – |
 | **On/off control** | Charge Enable switch * | Start **and** Stop buttons, or a switch on older integration versions | Switch * |
 | **Plugged in** | Plugged In Entity * | Charger State Entity * | Optional, otherwise always plugged in |
+| **Charger Power Entity** (kW) | Optional, needed for [Debias Load](#debias-load) | Optional, needed for Debias Load and to detect single phase guests | Optional, needed for Debias Load |
 | **Three Phase Available Entity** | Optional, used instead of the three phase checkboxes | – | – |
-| **Shortest time between commands** | 30 seconds | 60 seconds | – |
+| **Shortest time between commands** | 30 seconds | 60 seconds | 30 seconds |
 
 - A Generic Binary charger is either off or at full power, which is worked out from its [limits](#charger-and-car-limits).
 - If a SigEnergy charger doesn't start after 3 attempts (e.g. the EV is full), it's retried every 15 minutes.
@@ -121,7 +129,7 @@ All need a **Nominal AC Voltage** and the [limits above](#charger-and-car-limits
 | **Heat Pump COP** | Heat added per kWh of electricity, usually 3 to 4.5. Heat pumps only. |
 | **Min / Max Tank Temp** (°C) * | The range to plan within. Below the minimum, the tank is heated straight away. |
 | **Tank Temperature Entity** * | In °C. |
-| **Tank Volume** (L) * | |
+| **Tank Volume** (L) * | The physical water storage capacity of your hot water tank. |
 | **Rated Power** (kW) * | Electricity used while heating. For a heat pump, that's the electrical input and not the heat output. |
 | **Heater Power Entity** and **Unit** | Optional but recommended, as it makes the heat loss forecast more accurate. |
 | **Hot Water Automatic Control** | See [below](#automatic-control). |
@@ -148,7 +156,9 @@ Off by default, so the heater is planned but never switched. When it's on, and t
 > ⚠️ The switch or contactor must be rated for the heater. Keep the tank's own thermostat and safety devices in place. If you turn control off, the switch stays as it was, so check it's on if the tank should heat by itself.
 
 ### Weekly sanitisation
-Heats the tank to at least 65°C once a week, at the cheapest or sunniest time, to control legionella. It's turned on when you turn on Hot Water Automatic Control.
+Heats the tank to at least 65°C once a week, at the cheapest or sunniest time, to control legionella, a bacteria that can cause serious illness. It's turned on when you turn on Hot Water Automatic Control.
+
+> ⚠️ **Controlling legionella is a legal requirement.** Australian plumbing rules require stored hot water to be kept in [conditions that avoid legionella growth](https://ncc.abcb.gov.au/editions/ncc-2022/adopted/volume-three/b-water-services/part-b2-heated-water-services), usually by [storing it at 60°C or more](https://www.vba.vic.gov.au/__data/assets/pdf_file/0011/170597/Plumbing-HW-01-Installation-of-tempering-valves-and-heat-retention-for-hot-water-piping-CURRENT-25-Sep-2023.pdf). As MPC Energy can let the tank cool below that, leave weekly sanitisation on. Rules vary by location and system, so check yours with a plumber.
 
 - Set the tank's thermostat **higher** than the sanitisation temperature, and Max Tank Temp at least as high.
 - No extra heating is added if the tank gets hot enough by itself.
@@ -165,8 +175,8 @@ For a device that needs to run for a set time in each period, such as a pool pum
 | **Device Power** (kW) * | Power while running. |
 | **Required Runtime** (hrs) * | Total time to run in each cycle. |
 | **Cycle Period** (days) * | The period the runtime applies to. |
-| **Switch Entity** | A `switch` to control. Without it, the load is only planned. |
-| **Power Entity** (kW) | Optional, but **strongly recommended**. |
+| **Switch Entity** | The `switch` that controls the device. Its history is also used to work out how long the device has run. Without it, the load is only planned. |
+| **Power Entity** (kW) | Optional. Needed for [Debias Load](#debias-load), and to work out the runtime of a device without a switch. |
 
-- Runtime is counted from the power entity's history over the last cycle. **Without a power entity, MPC Energy can't tell that the device has run and keeps planning the full runtime.** The recorder must also keep enough history to cover the cycle.
+- Runtime is how long the switch has been on over the last cycle, including when you turn it on yourself. The [recorder](ONBOARDING.md#recorder-history-recommended) must keep enough history to cover the cycle.
 - The remaining time is planned at the cheapest points in the 7 day plan. It can be split up, or fall later than the end of the cycle.

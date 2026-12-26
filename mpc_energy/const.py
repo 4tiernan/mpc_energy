@@ -54,3 +54,4 @@ ERROR_NOTIFICATION_WINDOW_S = 10*60
 ERROR_MOBILE_NOTIFICATION_COOLDOWN_S = 60*60    # Minimum time between error notifications sent to the mobile target
 SPIKE_WARNING_COOLDOWN_S = 60*60                # Minimum time between feed-in price spike warnings
 SPIKE_PERSISTENCE_BEFORE_NOTIFY_S = 9*60        # A spike must stay in the forecast this long before notifying
+NEGATIVE_LOAD_WARNING_KW = 0.3                  # Warn when optional loads take the house load this far below 0. Smaller amounts are normal, as the sensors update at different times

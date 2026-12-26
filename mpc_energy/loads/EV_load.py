@@ -50,9 +50,10 @@ class EVLoad(OptionalLoad):
         debias_load: bool,
         plug_forecast_enabled: bool = False,
         plug_forecast_weeks: int = PlugInForecast.DEFAULT_WEEKS,
+        power_unit: str = "kW",
     ):
         # Optional load required params
-        super().__init__(name, load_type, reward_cents_per_kwh, debias_load)
+        super().__init__(name, load_type, reward_cents_per_kwh, debias_load, power_unit)
         
         # EV specific params
         self.power_entity_id = power_entity_id
@@ -686,7 +687,7 @@ class EVLoad(OptionalLoad):
         ev_kw = current_target
         if self.power_entity_id:
             try:
-                ev_kw = max(float(self.ha.get_numeric_state(self.power_entity_id)), 0.0)
+                ev_kw = max(self.get_power_kw(), 0.0)
             except Exception:
                 pass # Fall back to the last target
 
@@ -723,6 +724,7 @@ class EVLoad(OptionalLoad):
             "reward_cents_per_kwh": self.reward_cents_per_kwh,
 
             "power_entity_id": self.power_entity_id,
+            "power_unit": self.power_unit,
             "level_entity_id": self.level_entity_id,
             "capacity_kwh": self.capacity_kwh,
             "min_level_limit": self.min_level_limit,
@@ -760,6 +762,7 @@ class EVLoad(OptionalLoad):
             reward_cents_per_kwh=float(item.get("reward_cents_per_kwh", 0.0) or 0.0),
 
             power_entity_id=str(item.get("power_entity_id", "")).strip(),
+            power_unit=str(item.get("power_unit") or "kW"),
             level_entity_id=str(item.get("level_entity_id", "")).strip(),
             capacity_kwh=float(item.get("capacity_kwh", 0.0) or 0.0),
             min_level_limit=float(item.get("min_level_limit", 0.0) or 0.0),

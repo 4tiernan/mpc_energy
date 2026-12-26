@@ -108,7 +108,7 @@ class SigEnergyACCharger(EVCharger):
             self.phase_detector.charging_stopped()
         elif self.charger_three_phase and self.power_entity_id:
             try:
-                power_kw = self.ha.get_numeric_state(self.power_entity_id)
+                power_kw = self.get_power_kw()
                 current = self.ha.get_numeric_state(self.charge_current_entity_id)
             except Exception as e:
                 logger.debug(f"EV Charger '{self.name}': Can't read the charge power and current to detect the EV's phases: {e}")

@@ -1,6 +1,7 @@
 import streamlit as st
 import config_manager
-from web_dashboard.common import docs_link, render_sidebar
+import unit_check
+from web_dashboard.common import docs_link, render_sidebar, report_unit_problems
 
 st.set_page_config(page_title="Solar Forecast Configuration", layout="wide", initial_sidebar_state="collapsed")
 render_sidebar()
@@ -30,6 +31,7 @@ new_config["solcast_solar_power_this_hour_entity_id"] = st.text_input("Power Thi
 if st.button("Save Solar Configuration"):
     config_manager.save_local_config(new_config)
     st.success("Configuration saved. Changes will take effect after restarting the add-on; you can continue configuring other pages and restart when ready.")
+    report_unit_problems(unit_check.solar_entities(new_config))
     st.session_state["solar_saved"] = True
 
 if st.session_state.get("solar_saved"):

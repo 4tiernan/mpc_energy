@@ -16,7 +16,7 @@ import queue
 from streamlit_autorefresh import st_autorefresh
 import config_manager
 import const
-from web_dashboard.common import docs_link, render_sidebar
+from web_dashboard.common import docs_link, render_issue_banners, render_sidebar
 # Gatekeeper: Redirect to setup if configuration is missing
 next_step = config_manager.get_next_setup_step()
 if next_step:
@@ -86,6 +86,7 @@ h1 {
 """, unsafe_allow_html=True)
 
 
+render_issue_banners() # Before the plan, as an error may be why there isn't one
 
 if(not st.session_state.data_received): # Don't continue if no mqtt data
     st.info("Waiting for MQTT data from MPC Energy. If this message persists for more than a few seconds, check the MPC Energy Log and reload this page.")

@@ -63,7 +63,7 @@ class HWLoad(OptionalLoad):
         sanitise_temp: float = 0.0,
         auto_control: bool = False,
     ):
-        super().__init__(name, load_type, reward_cents_per_kwh, debias_load)
+        super().__init__(name, load_type, reward_cents_per_kwh, debias_load, power_unit=hw_power_unit_scale)
         self.reward_dollars_per_kwh = self.reward_cents_per_kwh / 100.0
         self.volume_l = float(volume_l)
         self.temp_min = float(temp_min)
@@ -72,7 +72,6 @@ class HWLoad(OptionalLoad):
         self.max_charge_power_entity_id = max_charge_power_entity_id
         self.level_entity_id = level_entity_id
         self.hw_power_unit_scale = hw_power_unit_scale
-        self.power_scale_factor = 0.001 if self.hw_power_unit_scale == "W" else 1.0
 
         self.max_charge_power_kw = float(max_charge_power_kw)
         if hot_water_type not in HOT_WATER_TYPES:
@@ -149,15 +148,6 @@ class HWLoad(OptionalLoad):
             self.current_level_percent = 0.0 
 
         logger.debug(f"Updated HWLoad '{self.name}' data: current_power_kw={self.current_power_kw:.2f}kW, max_charge_power_limit={self.max_charge_power_limit:.2f}kW, is_plugged_in={self.is_plugged_in}, raw_temp={raw_temp:.2f}°C, capacity_kwh={self.capacity_kwh:.2f}kWh, current_level_percent={self.current_level_percent:.2f}%, current_charge_kwh={self.current_charge_kwh:.2f}kWh")
-
-    def get_historical_power(self, start=None, end=None, hours=None, bin_period=5):
-        """Retrieve and bin historical power usage for this device, applying scale factor."""
-        binned = super().get_historical_power(start, end, hours, bin_period)
-        if binned and self.power_scale_factor != 1.0:
-            for b in binned:
-                if b.avg_state is not None:
-                    b.avg_state *= self.power_scale_factor
-        return binned
 
     def prepare_forecast(self) -> None:
         """Build the forecast from history at startup, so the first plan doesn't have to wait for it."""

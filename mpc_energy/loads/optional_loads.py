@@ -6,6 +6,7 @@ import numpy as np
 from mpc_logger import logger
 from ha_api import HomeAssistantAPI
 import data_helpers
+from unit_check import power_scale_factor
 import datetime
 import time
 from collections import defaultdict
@@ -91,12 +92,15 @@ class OptionalLoad:
         load_type: str,
         reward_cents_per_kwh: float,
         debias_load: bool,
+        power_unit: str = "kW",
     ) -> None:
         # Configuration parameters
         self.name = name
         self.load_type = load_type
         self.reward_cents_per_kwh = reward_cents_per_kwh
         self.debias_load = debias_load
+        self.power_unit = power_unit # Unit of the power entity
+        self.power_scale_factor = power_scale_factor(power_unit) # Converts the power entity to kW
 
         # MPC References
         self.ha: HomeAssistantAPI = None
@@ -136,7 +140,7 @@ class OptionalLoad:
         hours: float | None = None,
         bin_period: int = 5,
     ) -> list[data_helpers.BinnedStateClass] | None:
-        """Fetch and bin historical power data for this optional load."""
+        """Fetch and bin historical power data for this optional load, in kW."""
         if not self.power_entity_id: return None
         
         if hours is not None and (start is None or end is None):
@@ -156,7 +160,14 @@ class OptionalLoad:
             return None
             
         binned = data_helpers.bin_data(history, bin_period, start, end, interpolation_method="step")
+        for b in binned: # Scaled after binning, which rounds to 2 decimal places
+            if b.avg_state is not None:
+                b.avg_state *= self.power_scale_factor
         return binned
+
+    def get_power_kw(self) -> float:
+        """The power entity's current power, in kW."""
+        return self.ha.get_numeric_state(self.power_entity_id) * self.power_scale_factor
 
     def get_level_delta_avg(
         self,
@@ -207,7 +218,7 @@ class OptionalLoad:
         if not b_level or len(b_level) < 2:
             return None
 
-        power_scale = getattr(self, "power_scale_factor", 1.0)
+        power_scale = self.power_scale_factor
         power_kw = np.nan_to_num(np.array([b.avg_state for b in b_power], dtype=float)) * power_scale
         charging_threshold = self._charging_threshold_kw(power_kw)
         # Level gained per kWh charged. When known, charging periods are kept and the charger's share of the change is taken out.

@@ -90,6 +90,12 @@ Enter your price under [Demand tariff](CONFIGURATION.md#demand-tariff), then res
 
 ---
 
+### `... is in W, but kW is expected`
+An entity isn't in the unit its setting expects, so its values are read incorrectly. For a power entity, change the unit next to it on the Optional Loads page, or **Power Sensor Units** on the Plant page. Otherwise, choose an entity in the expected unit. Then save and restart. Units are checked when you save and each time the app starts. Entities without a unit can't be checked.
+
+### `The current house load is ... after taking out optional loads`
+An optional load with [Debias Load](OPTIONAL_LOADS.md#debias-load) on is using more power than the whole house, so the plan uses a house load of 0 kW. The message lists the loads. Check the unit of their power entities, and turn off Debias Load for any that aren't part of your house load. It can also appear briefly when a large load turns on or off.
+
 ### `Buy price is below sell price`
 The import price is raised to 10 c/kWh above the export price for those times, as the plan would otherwise buy and sell at once. Check your prices if you see this often.
 

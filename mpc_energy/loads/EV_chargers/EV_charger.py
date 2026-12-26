@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from ha_api import HomeAssistantAPI
 from mpc_logger import logger
+from unit_check import power_scale_factor
 from typing import Any
 import time
 
@@ -16,6 +17,7 @@ class EVCharger(ABC):
     plugged_in_entity_is_charger = False
     # True when the car is controlled rather than the charger, so the home EV's limits always apply.
     controls_home_car = False
+    power_scale_factor = 1.0 # Converts the power entity to kW, set from the load's settings
 
     def __init__(self, name: str, ha: HomeAssistantAPI, min_charge_power_kw: float, max_charge_power_kw: float, debias_load: bool):
         self.name = name
@@ -31,6 +33,10 @@ class EVCharger(ABC):
         self.rate_limit_logged = False # Only log the first rate limited control update until a control command is sent
 
         logger.debug(f"Initialized EV Charger '{self.name}' with min_charge_power_kw={self.min_charge_power_kw} kW, max_charge_power_kw={self.max_charge_power_kw} kW, debias_load={self.debias_load}")
+
+    def get_power_kw(self) -> float:
+        """The power entity's current power, in kW."""
+        return self.ha.get_numeric_state(self.power_entity_id) * self.power_scale_factor
 
     def set_limits(self, charger_max_current: float, car_max_current: float, charger_three_phase: bool, car_three_phase: bool):
         """Set what the charger and the home EV can each do. Call before super().__init__, as the power limits depend on it."""
@@ -143,7 +149,7 @@ def create_charger_instance(config: dict[str, Any], ha: HomeAssistantAPI) -> "EV
 
     if charger_model == "Tesla API":
         from loads.EV_chargers.teslaAPI_charger import TeslaAPICharger
-        return TeslaAPICharger(
+        charger = TeslaAPICharger(
             name=config.get("name", ""),
             ha=ha,
             plugged_in_entity_id=config.get("plugged_in_entity_id", ""),
@@ -159,7 +165,7 @@ def create_charger_instance(config: dict[str, Any], ha: HomeAssistantAPI) -> "EV
         )
     elif charger_model == "SigEnergy AC Charger":
         from loads.EV_chargers.sigenergy_ac_charger import SigEnergyACCharger
-        return SigEnergyACCharger(
+        charger = SigEnergyACCharger(
             name=config.get("name", ""),
             ha=ha,
             plugged_in_entity_id=config.get("plugged_in_entity_id", ""),
@@ -176,7 +182,7 @@ def create_charger_instance(config: dict[str, Any], ha: HomeAssistantAPI) -> "EV
         )
     elif charger_model == "Generic Binary":
         from loads.EV_chargers.generic_binary import GenericBinaryCharger
-        return GenericBinaryCharger(
+        charger = GenericBinaryCharger(
             name=config.get("name", ""),
             ha=ha,
             switch_entity_id=config.get("charge_enable_entity_id", ""),
@@ -189,3 +195,6 @@ def create_charger_instance(config: dict[str, Any], ha: HomeAssistantAPI) -> "EV
     else:
         logger.warning(f"Unknown charger model '{charger_model}' for load '{config.get('name', 'Unknown')}'. Skipping charger instantiation.")
         return None
+
+    charger.power_scale_factor = power_scale_factor(config.get("power_unit"))
+    return charger

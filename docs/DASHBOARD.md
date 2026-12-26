@@ -21,6 +21,8 @@ The sidebar also has the **Restart MPC Energy** button, which applies saved sett
 ## The Plan
 The dashboard refreshes after each 5 minute price update.
 
+**Warnings and errors** from the last hour are shown above the plan, with repeats grouped together. Wrong units and missing entities stay until you restart MPC Energy. **Dismiss** hides them until they happen again. The full history is in the app's log.
+
 **At the top:**
 - **Profit Already Today** and **Profit Remaining Today**. A negative value is a cost. Daily supply charges and retailer fees aren't included.
 - **Peak Demand**, the highest planned import in the demand window (demand tariffs only).

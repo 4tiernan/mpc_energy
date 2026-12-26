@@ -1,5 +1,8 @@
 
-from mpc_logger import logger
+from mpc_logger import NO_BANNER, logger
+from recent_issues import RecentIssuesHandler
+
+logger.addHandler(RecentIssuesHandler()) # Added first, so problems during startup are shown on the dashboard too
 
 logger.info("------------------------  Starting MPC Energy App  ------------------------")
 
@@ -13,6 +16,7 @@ from exceptions import MPCEnergyError, HAAPIError
 import loads.optional_loads
 import config_manager
 import recorder_check
+import unit_check
 import json
 import os
 from plants.plant_manager import load_plant_config
@@ -202,7 +206,7 @@ def FailSafe(e: Exception) -> None:
         except Exception as failsafe_error:
             logger.error(f"Failed to put system into safe mode after detecting an error: {failsafe_error}")   
 
-    logger.warning("Trying again after 30 seconds")
+    logger.warning("Trying again after 30 seconds", extra=NO_BANNER)
     for _ in range(30):
         handle_restart()
         time.sleep(1)    
@@ -261,6 +265,15 @@ def check_solcast_day_entities(ha) -> None:
         handle_restart()
         time.sleep(1)
 
+def check_entity_units() -> None:
+    """Log an error for each configured entity that isn't in the unit its setting expects."""
+    options = config_manager.load_config()
+    entities = unit_check.plant_entities(load_plant_config()) + unit_check.solar_entities(options) + unit_check.retailer_entities(options)
+    for row in loads.optional_loads.load_optional_loads():
+        entities += unit_check.load_entities(row)
+    unit_check.log_unit_problems(entities)
+
+entity_units_checked = False
 while(started == False):
     try:
         from MPC import MPC
@@ -282,6 +295,10 @@ while(started == False):
 
         check_solcast_day_entities(ha)
         recorder_check.check_recorder_history(ha, required_days=const.LOAD_FORECAST_HISTORY_DAYS)
+
+        if not entity_units_checked: # Only once, as startup is retried after an error
+            check_entity_units()
+            entity_units_checked = True
 
         opt_loads = loads.optional_loads.load_optional_load_instances(ha, ha.local_tz, ha_mqtt)
 
@@ -497,7 +514,7 @@ def run_controller(price_update: bool = False) -> None:
     
     if(last_control_mode == "Manual Override" and ha_mqtt.automatic_control_switch.state == True):
         if(ha_mqtt.automatic_control_switch.state == True):
-            logger.warning(f"Manual override finished. Returning control to {selected_controller}.")
+            logger.warning(f"Manual override finished. Returning control to {selected_controller}.", extra=NO_BANNER)
 
             if(selected_controller == "MPC"):
                 mpc.run(price_data)
@@ -510,7 +527,7 @@ def run_controller(price_update: bool = False) -> None:
             last_control_mode = selected_controller
 
         else: # If automatic control is off, turn back to safe mode
-            logger.warning(f"Manual override finished. Returning control to Safe Mode.")
+            logger.warning(f"Manual override finished. Returning control to Safe Mode.", extra=NO_BANNER)
             plant.self_consumption()
 
 
@@ -518,7 +535,7 @@ def run_controller(price_update: bool = False) -> None:
         if(automatic_control == False):
             automatic_control = True
             last_control_mode = "" # Reset flag so the approprate controller takes over
-            logger.warning(f"Automatic Control turned on.")
+            logger.warning(f"Automatic Control turned on.", extra=NO_BANNER)
 
         if(selected_controller == "MPC"):
             if(last_control_mode != selected_controller or price_update == True):
@@ -531,7 +548,7 @@ def run_controller(price_update: bool = False) -> None:
             plant.self_consumption()
 
         if(last_control_mode != selected_controller and last_control_mode != "" and automatic_control == True):
-            logger.warning(f"Controller changed from {last_control_mode} to {selected_controller}")
+            logger.warning(f"Controller changed from {last_control_mode} to {selected_controller}", extra=NO_BANNER)
             
         last_control_mode = selected_controller # Reset the controller tracker
  
@@ -541,7 +558,7 @@ def run_controller(price_update: bool = False) -> None:
     else: # Automatic Control Turned off
         if(automatic_control == True):
             automatic_control = False
-            logger.warning(f"Automatic Control turned off.")
+            logger.warning(f"Automatic Control turned off.", extra=NO_BANNER)
 
     if(price_update and (selected_controller != "MPC" or automatic_control == False)):
         mpc.run_optimisation(price_data) # Run the MPC optimisation each time the price updates to keep the plot updated if the mpc.ran() function wasn't called
@@ -639,7 +656,7 @@ def main_loop_code() -> None:
                     pass
     
     if(ha.ha_api_went_down()): # If the API went offline, clear the sensor cache to force a publish of all MQTT sensor data
-        logger.warning("Detected Home Assistant API recovery. Clearing MQTT sensor cache to republish states.")
+        logger.warning("Detected Home Assistant API recovery. Clearing MQTT sensor cache to republish states.", extra=NO_BANNER)
         sensor_state_cache.clear()
         
     update_sensors(price_data)

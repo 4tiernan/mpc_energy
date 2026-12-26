@@ -21,6 +21,8 @@ Paths are inside `mpc_energy/`.
 | `ha_api.py`, `ha_mqtt.py` | Home Assistant API client, and MQTT entities |
 | `control_mode_override.py` | Manual working mode override |
 | `recorder_check.py` | Checks how much history Home Assistant keeps |
+| `unit_check.py` | Checks configured entities are in the expected units |
+| `recent_issues.py` | Passes warnings and errors to the dashboard's banners |
 | `data_helpers.py` | Puts history into 5 minute bins |
 | `plants/` | Base plant with the load and solar forecasts, and a class for each brand |
 | `loads/` | Base optional load, and the EV, hot water and timed loads |

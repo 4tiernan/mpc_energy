@@ -2,7 +2,8 @@ import streamlit as st
 import json
 import os
 import config_manager
-from web_dashboard.common import docs_link, render_sidebar
+import unit_check
+from web_dashboard.common import docs_link, render_sidebar, report_unit_problems
 
 CONFIG_PATH = "/data/plant_config.json"
 
@@ -233,6 +234,7 @@ def plant_config_page():
                 "plant_daily_export_kwh_entity_id": daily_export,
             }
             save_config(new_config)
+            report_unit_problems(unit_check.plant_entities(new_config))
 
     if st.session_state.get("plant_saved"):
         next_step = config_manager.get_next_setup_step()

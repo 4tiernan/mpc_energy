@@ -60,6 +60,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# Warnings and errors are also shown on the dashboard (see recent_issues.py). Pass one of these as `extra` to change that.
+NO_BANNER = {"banner": False} # Normal events that aren't a problem, so they're only logged
+STICKY = {"sticky": True} # Problems logged once that last until a restart, e.g. a wrong setting
+
 # Silence logger spam
 logging.getLogger("ha_mqtt_discoverable").setLevel(logging.WARNING)
 logging.getLogger("ha_mqtt_discoverable.sensors").setLevel(logging.WARNING)

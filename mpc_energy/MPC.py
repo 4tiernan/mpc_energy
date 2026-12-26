@@ -205,15 +205,27 @@ class MPC:
             # Inject the avg of the last 5 minutes of solar and load power
             self.solar_5min[0] = (self.solar_5min[0] + (self.historical_data["solar_power"][-1] if self.historical_data["solar_power"] else self.solar_5min[0])) / 2 # Avgerage the last 5 minutes of solar with the forecast to make a more realistic value for the current timestep
             self.load_5min[0] = self.historical_data["load_power"][-1]
+            debiased_kw = {} # Power taken out of the current load, by optional load name
             for load in self.optional_loads:
                 try:  
                     if(load.debias_load):
                         opt_load_history = load.get_historical_power(hours=0.25)
-                        opt_load_recent_avg = opt_load_history[0].avg_state if opt_load_history and len(opt_load_history) > 0 and opt_load_history[0].avg_state is not None else 0.0
+                        # The last bin has only just started, so it has no readings yet and the house load above holds the last full bin's average. Use the same bin here.
+                        recent = opt_load_history[-2:][0] if opt_load_history else None
+                        opt_load_recent_avg = recent.avg_state if recent is not None and recent.avg_state is not None else 0.0
                         self.load_5min[0] = self.load_5min[0] - opt_load_recent_avg
+                        debiased_kw[load.name] = opt_load_recent_avg
                 except Exception as e:
                     logger.warning(f"Failed to debias optional load '{load.name}' from the load forecast. Error: {e}")
             
+            if self.load_5min[0] < -const.NEGATIVE_LOAD_WARNING_KW:
+                removed = ", ".join(f"'{name}' {kw:.2f} kW" for name, kw in debiased_kw.items() if kw > 0)
+                logger.warning(
+                    f"The current house load is {self.load_5min[0]:.2f} kW after taking out optional loads ({removed or 'none'}), so 0 kW is used instead. "
+                    "If this keeps happening, check the power entity unit of those loads, and that Debias Load is only on if the house load includes them."
+                )
+            self.load_5min[0] = max(self.load_5min[0], 0.0)
+
             # Apply near-term correction to load forecast based on current actual-vs-forecast mismatch.
             # This scales early intervals by the current ratio and linearly ramps back to 100% forecast.
             #self.load_5min = self.apply_load_mismatch_ramp(self.load_5min)

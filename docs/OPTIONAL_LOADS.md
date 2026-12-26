@@ -102,7 +102,7 @@ All chargers have separate limits for the charger and your car. Your car charges
 - **Updating from an older version?** Both sides are set to your old single limit, so check they're right.
 
 ### Chargers
-All need a **Nominal AC Voltage** and the [limits above](#charger-and-car-limits). Power entities must be in **kW**.
+All need a **Nominal AC Voltage** and the [limits above](#charger-and-car-limits). Set **Unit** to match the power entity, `kW` or `W`.
 
 | Setting | Tesla API | SigEnergy AC Charger | Generic Binary |
 |---|---|---|---|
@@ -110,7 +110,7 @@ All need a **Nominal AC Voltage** and the [limits above](#charger-and-car-limits
 | **Charge Current Entity** | Required | Required | – |
 | **On/off control** | Charge Enable switch * | Start **and** Stop buttons, or a switch on older integration versions | Switch * |
 | **Plugged in** | Plugged In Entity * | Charger State Entity * | Optional, otherwise always plugged in |
-| **Charger Power Entity** (kW) | Optional, needed for [Debias Load](#debias-load) | Optional, needed for Debias Load and to detect single phase guests | Optional, needed for Debias Load |
+| **Charger Power Entity** and **Unit** | Optional, needed for [Debias Load](#debias-load) | Optional, needed for Debias Load and to detect single phase guests | Optional, needed for Debias Load |
 | **Three Phase Available Entity** | Optional, used instead of the three phase checkboxes | – | – |
 | **Shortest time between commands** | 30 seconds | 60 seconds | 30 seconds |
 
@@ -176,7 +176,7 @@ For a device that needs to run for a set time in each period, such as a pool pum
 | **Required Runtime** (hrs) * | Total time to run in each cycle. |
 | **Cycle Period** (days) * | The period the runtime applies to. |
 | **Switch Entity** | The `switch` that controls the device. Its history is also used to work out how long the device has run. Without it, the load is only planned. |
-| **Power Entity** (kW) | Optional. Needed for [Debias Load](#debias-load), and to work out the runtime of a device without a switch. |
+| **Power Entity** and **Unit** | Optional. Set the unit to match the entity, `kW` or `W`. Needed for [Debias Load](#debias-load), and to work out the runtime of a device without a switch. |
 
 - Runtime is how long the switch has been on over the last cycle, including when you turn it on yourself. The [recorder](ONBOARDING.md#recorder-history-recommended) must keep enough history to cover the cycle.
 - The remaining time is planned at the cheapest points in the 7 day plan. It can be split up, or fall later than the end of the cycle.

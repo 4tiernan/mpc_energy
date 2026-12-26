@@ -84,7 +84,7 @@ For example, a SigEnergy stack with 5 x 8 kWh packs costs $8,320 total, each pac
 |---|---|
 | **Load, Solar, Battery, Grid Power** | Live power sensors. |
 | **Inverter Power** | Sigenergy only. |
-| **Power Sensor Units** | `kW` or `W`. Applies to all power sensors and control entities on this page. |
+| **Power Sensor Units** | `kW` or `W`. Applies to all power sensors, control entities and power limit entities on this page. |
 | **Battery / Grid Power Sign Convention** | Whether your sensors use positive or negative numbers for each direction. See [below](#sign-conventions). |
 | **Battery SOC** (%) | Current state of charge. |
 | **Backup SOC** (entity or %) | The plan won't discharge below this. |

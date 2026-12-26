@@ -22,8 +22,9 @@ class TimedLoad(OptionalLoad):
         cycle_hours: float,
         switch_entity_id: str,
         power_entity_id: str = "",
+        power_unit: str = "kW",
     ):
-        super().__init__(name, load_type, reward_cents_per_kwh, debias_load)
+        super().__init__(name, load_type, reward_cents_per_kwh, debias_load, power_unit)
         self.power_kw = float(power_kw)
         self.run_duration_hours = float(run_duration_hours)
         self.cycle_hours = float(cycle_hours)
@@ -66,7 +67,7 @@ class TimedLoad(OptionalLoad):
         
         if self.power_entity_id:
             try:
-                self.current_power_kw = self.ha.get_numeric_state(self.power_entity_id)
+                self.current_power_kw = self.get_power_kw()
             except:
                 self.current_power_kw = 0.0
         
@@ -145,6 +146,7 @@ class TimedLoad(OptionalLoad):
             cycle_hours=float(item.get("cycle_hours", 0.0) or 0.0),
             switch_entity_id=str(item.get("switch_entity_id", "")),
             power_entity_id=str(item.get("power_entity_id", "")),
+            power_unit=str(item.get("power_unit") or "kW"),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -158,4 +160,5 @@ class TimedLoad(OptionalLoad):
             "cycle_hours": self.cycle_hours,
             "switch_entity_id": self.switch_entity_id,
             "power_entity_id": self.power_entity_id,
+            "power_unit": self.power_unit,
         }

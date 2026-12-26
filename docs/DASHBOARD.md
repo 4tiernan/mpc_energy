@@ -58,6 +58,8 @@ The dashboard refreshes after each 5 minute price update.
 ## Load Energy
 Use this to check the household load forecast.
 
+**Optional loads only appear here if [Debias Load](OPTIONAL_LOADS.md#debias-load) is on.** Loads that aren't part of your house power, such as some EV chargers, should have it off, so they aren't shown. See [Opt Load Energy](#opt-load-energy) for those.
+
 - **Daily Usage:** each day's energy, with debiased optional loads shown separately.
 - **Average by day of the week:** bars are your history, and the diamond is the forecast.
 - **Time of Day Profile:** past days compared with the forecast for the day you choose.

@@ -59,6 +59,7 @@ def render_issue_banners() -> None:
 def render_sidebar():
     """Renders the standard navigation sidebar for all MPC Energy dashboard pages."""
     st.sidebar.page_link("webserver.py", label="Dashboard", icon="📊")
+    st.sidebar.page_link("pages/decision_explainer_page.py", label="Decision Explainer", icon="🤔")
     st.sidebar.page_link("pages/01_General_Configuration.py", label="General Configuration", icon="⚙️")
     st.sidebar.page_link("pages/plant_config_page.py", label="Plant Configuration", icon="🏭")
     st.sidebar.page_link("pages/02_Retailer_Configuration.py", label="Retailer Configuration", icon="⚡")

@@ -221,6 +221,7 @@ def plot_mpc_results(st: Any, output: dict[str, Any]) -> None:
         )
 
     col6.write(f"<span style='font-size: 0.9em'><b>Operating Mode</b></span><br><span style='font-size: 0.9em'>{str(operating_mode)}</span>", unsafe_allow_html=True)
+    col6.page_link("pages/decision_explainer_page.py", label="Why is it doing this?", icon="🤔")
     col7.write(f"<span style='font-size: 0.9em'><b>Override Remaining</b></span><br><span style='font-size: 0.9em'>{'Active: ' + str(round(override_remaining/60, 1)) + ' min' if manual_override and override_remaining > 0 else 'Not active'}</span>", unsafe_allow_html=True)
 
     render_daily_profit_table(st, output.get("daily_profit_forecast", []))

@@ -23,6 +23,7 @@ Paths are inside `mpc_energy/`.
 | `recorder_check.py` | Checks how much history Home Assistant keeps |
 | `unit_check.py` | Checks configured entities are in the expected units |
 | `recent_issues.py` | Passes warnings and errors to the dashboard's banners |
+| `decision_explainer/` | Answers questions from the Decision Explainer page |
 | `data_helpers.py` | Puts history into 5 minute bins |
 | `plants/` | Base plant with the load and solar forecasts, and a class for each brand |
 | `loads/` | Base optional load, and the EV, hot water and timed loads |
@@ -54,6 +55,26 @@ Paths are inside `mpc_energy/`.
 The plan is a CVXPY problem that's built once and reused with new parameter values. It's solved with CLARABEL, with HiGHS as a fallback.
 
 Automatically controlled hot water can only be on or off, which is slow to solve. A shorter 36 hour problem picks the on/off runs first (up to 20 seconds, using HiGHS), then the full plan is solved around them.
+
+## Explaining decisions
+`MPC.plan_listener` passes each plan to `decision_explainer/`, which keeps the latest one and the one behind each change of mode over the last 24 hours, in memory.
+
+| File | Purpose |
+|---|---|
+| `plan_record.py` | A plan's inputs and results, the history, and splitting plans into blocks |
+| `comparison.py` | Solves a plan again with a different choice forced, and compares the money |
+| `answers.py` | The questions, when each one applies, and the wording |
+| `service.py` | Handles requests over MQTT |
+
+The comparison uses its own copy of the problem, so it never changes the live plan. Optional loads are left out of it, and their planned power is added to the load. Requests wait for a gap in the main loop, and are only solved when someone asks.
+
+To add a question, add it to `QUESTIONS` and `questions_for` in `answers.py`, with a function in `comparison.py` that forces the alternative.
+
+| Topic | Payload |
+|---|---|
+| `home/mpc/explainer/menu` | Retained. What can be asked about. |
+| `home/mpc/explainer/request` | `{id, block, question, alternative}` |
+| `home/mpc/explainer/response/<id>` | The answer, or `{error}` |
 
 ## MQTT plan payload
 Each plan is published as retained JSON to `home/mpc/output`. Lists have one value for each 5 minute step unless noted.

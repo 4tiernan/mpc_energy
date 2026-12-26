@@ -14,6 +14,7 @@
 * Added a W / kW unit setting for the power entity of EV and Timed loads. Existing loads stay on kW, <font color="red">so check yours if the entity is in W</font>.
 * Entities are now checked for the expected unit when you save settings and on startup, with an error if one is wrong or can't be found.
 * Recent warnings and errors are now shown as banners on the dashboard.
+* Added a Decision Explainer page, which explains why the plan is doing something (or did in the last 24 hours) by comparing it with the alternative. Open it with `Why is it doing this?` on the dashboard.
 * Fixed debiased optional loads being taken out of the current house load for 10 to 15 minutes after they turned off, which could make it negative.
 * The warning for a negative house load now says which optional loads caused it.
 * Added links to the [online docs](https://4tiernan.github.io/mpc_energy/) to each page of the Web UI.

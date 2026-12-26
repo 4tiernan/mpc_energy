@@ -62,6 +62,7 @@ class MPC:
         self.retailer = retailer
         self.optional_loads = optional_loads
         self.override_manager = override_manager
+        self.plan_listener = None # Called with each new plan, while it's still held in the CVXPY variables
 
         self.power_threshold = const.POWER_THRESHOLD_KW # Tolerance when comparing power values (see const.py)
 
@@ -807,6 +808,9 @@ class MPC:
             mqtt_client.publish("home/mpc/output", json.dumps(output), retain=True)
         
             logger.info(f"Solver took {round(time.time()-start_optimisation,2)} seconds to get data, build and solve. The selected mode is: {output['plan_modes'][0]}")
+
+            if self.plan_listener is not None:
+                self.plan_listener(output)
 
             # Must be last, as it solves again and overwrites the plan held in the CVXPY variables.
             self.current_effective_price = self.calculate_effective_price(output)

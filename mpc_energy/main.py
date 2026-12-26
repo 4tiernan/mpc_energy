@@ -65,6 +65,7 @@ ha = None
 ha_mqtt = None
 plant = None
 mpc = None
+decision_explainer = None
 
 app_start_timestamp = time.time()
 def start_timer() -> float:
@@ -285,6 +286,7 @@ while(started == False):
         from plants.plant_manager import GetPlant
         from control_mode_override import ControlModeOverrideManager
         from loads.EV_load import EVLoad
+        from decision_explainer.service import DecisionExplainer
 
         from External_Interfaces.flow_power import FlowPowerInterface
 
@@ -360,6 +362,8 @@ while(started == False):
 
         for opt_load in opt_loads:
             opt_load.prepare_forecast()
+
+        decision_explainer = DecisionExplainer(mpc, ha_mqtt, control_mode_override_manager)
 
         started = True
     except Exception as e:
@@ -681,6 +685,8 @@ while True:
                 streamlit_proc = start_streamlit_dashboard()
 
             main_loop_code()
+        elif(seconds_till_price_update > 30): # Answer any questions from the dashboard while there's time to spare
+            decision_explainer.run_pending()
         
         if(time.time() - int(last_alive_time_timestamp) >= 1):
             last_alive_time_timestamp = time.time()

@@ -12,6 +12,7 @@ permalink: /faq/
 - [Getting help](#getting-help)
 
 ## Behaviour
+For questions about your own system, the [Decision Explainer](DASHBOARD.md#decision-explainer) compares what the plan is doing with the alternative, using your prices and forecasts.
 
 ### How does it know how much power my house uses?
 It learns from up to 28 days of your load history, separately for each day of the week. Until it has one full day, it uses your **Estimated Daily Load**. Check the forecast on the [Load Energy](DASHBOARD.md#load-energy) page.

@@ -11,6 +11,7 @@ Open it with **Open Web UI** on the app's page. If setup isn't finished, it open
 | Page | Purpose |
 |---|---|
 | **Dashboard** | The current plan |
+| **Decision Explainer** | [Why the plan makes its choices](#decision-explainer) |
 | **General / Plant / Retailer Configuration, Solar Forecast** | [Settings](CONFIGURATION.md) |
 | **Optional Loads** | [EV, hot water and timed loads](OPTIONAL_LOADS.md) |
 | **Load Energy** | Household energy history and forecast |
@@ -26,7 +27,7 @@ The dashboard refreshes after each 5 minute price update.
 **At the top:**
 - **Profit Already Today** and **Profit Remaining Today**. A negative value is a cost. Daily supply charges and retailer fees aren't included.
 - **Peak Demand**, the highest planned import in the demand window (demand tariffs only).
-- **Operating Mode** and **Override Remaining**.
+- **Operating Mode** and **Override Remaining**, with a link to the [Decision Explainer](#decision-explainer).
 - **Forecast Profit** for each coming day.
 - Notices for any optional load that's unplugged or unavailable.
 
@@ -54,6 +55,22 @@ The dashboard refreshes after each 5 minute price update.
 | Dark green | Exporting All Solar |
 | Yellow | Dispatching |
 | Red | Unable to determine |
+
+## Decision Explainer
+Use this to find out why the plan is doing something, such as selling your battery in the evening then using the grid overnight. Open it with **Why is it doing this?** on the dashboard.
+
+1. **When?** Choose now, a later part of the plan (up to about 36 hours ahead), or a decision from the last 24 hours.
+2. **What do you want to know?** Only questions that suit that time are shown.
+3. **Compare it with:** what it could have done instead, if there's more than one option.
+4. Press **Explain**.
+
+MPC Energy then makes the plan again with that choice forced, and shows what each option buys, sells and costs. The comparison runs until both options are back in the same place, which is often the next morning. It also shows what would change the decision, and what could go wrong.
+
+- It usually takes a few seconds. If the plan is being updated, it waits for that first.
+- Earlier decisions use the plan and forecasts from that time, not what happened afterwards. They're kept until MPC Energy restarts.
+- Optional loads run at their planned times in both options.
+- If Automatic Control was off, or there was a manual override, it tells you and explains what the plan would have done.
+- Changes of mode shorter than 15 minutes are left out, unless it's what's happening now.
 
 ## Load Energy
 Use this to check the household load forecast.

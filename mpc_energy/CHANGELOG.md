@@ -12,6 +12,8 @@
 * Fixed the System Log Level in the Web UI having no effect.
 * Added the Debias Load setting to hot water loads.
 * Added links to the [online docs](https://4tiernan.github.io/mpc_energy/) to each page of the Web UI.
+* Fixed the offline monitor blueprint not notifying the selected phone. It now also works after a Home Assistant restart and lets you choose the entities. <font color="red">Re-import the blueprint to get the fix.</font>
+* Updated the example dashboard with the newer sensors.
 
 ## 1.0.0
 * <font color="red">**Breaking:**</font> Increased the MPC forecast horizon from 72 hours to 7 days. Enable the Solcast `Forecast Day 5`, `Forecast Day 6` and `Forecast Day 7` entities in Home Assistant before updating; MPC Energy won't start without them. They're filled in on the Solar Forecast Configuration page automatically once found.

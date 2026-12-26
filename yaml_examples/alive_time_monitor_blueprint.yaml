@@ -1,42 +1,98 @@
 blueprint:
-  name: MPC Energy Alive Time Monitor
-  description: Send a notification to your mobile if the MPC Energy App stops running and put the system into self consumption mode
+  name: MPC Energy Offline Monitor (Sigenergy)
+  description: >-
+    Notifies your phone if MPC Energy stops running, and turns off Remote EMS so the
+    inverter goes back to its own operating mode instead of staying in the last mode
+    MPC Energy set. Remote EMS is left alone if Automatic Control is off.
   domain: automation
+  source_url: https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/alive_time_monitor_blueprint.yaml
+  homeassistant:
+    min_version: "2024.10.0"
   input:
     mobile_app_target:
-      name: Mobile Target
-      description: This is the target to send the warning notification to.
+      name: Phone to notify
+      description: Needs the Home Assistant companion app.
       selector:
         device:
-          integration: mobile_app
+          filter:
+            - integration: mobile_app
+    offline_minutes:
+      name: Offline time
+      description: How long Alive Time can go without updating before MPC Energy counts as offline.
+      default: 10
+      selector:
+        number:
+          min: 2
+          max: 60
+          unit_of_measurement: minutes
+          mode: box
+    remote_ems_switch:
+      name: Remote EMS switch
+      description: >-
+        The Sigenergy switch that lets Home Assistant control the inverter. Older installs
+        spell it "controled", so check that the right switch is selected.
+      default: switch.sigen_plant_remote_ems_controlled_by_home_assistant
+      selector:
+        entity:
+          filter:
+            - domain: switch
+    alive_time_sensor:
+      name: Alive Time sensor
+      default: sensor.mpc_energy_manager_device_alive_time
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    automatic_control_switch:
+      name: Automatic Control switch
+      default: switch.mpc_energy_manager_device_automatic_control
+      selector:
+        entity:
+          filter:
+            - domain: switch
 
+mode: single
+
+trigger_variables:
+  alive_sensor: !input alive_time_sensor
+  offline_minutes: !input offline_minutes
+
+variables:
+  auto_control: !input automatic_control_switch
+  ems_switch: !input remote_ems_switch
 
 triggers:
-  - entity_id:
-      - sensor.mpc_energy_manager_device_alive_time
-    for:
-      hours: 0
-      minutes: 10
-      seconds: 0
-    trigger: state
-    
-condition: []
+  # A state trigger with "for" loses its timer when Home Assistant restarts, so compare the time instead
+  - trigger: template
+    value_template: >-
+      {% set alive = states[alive_sensor] %}
+      {{ alive is not none and (now() - alive.last_changed).total_seconds() >= offline_minutes * 60 }}
 
-action:
-  - service: notify.notify
+conditions: []
+
+actions:
+  # Runs before the notification, so a problem with the phone can't stop it
+  - if:
+      - condition: not
+        conditions:
+          - condition: state
+            entity_id: !input automatic_control_switch
+            state: "off"
+    then:
+      - action: switch.turn_off
+        target:
+          entity_id: !input remote_ems_switch
+        continue_on_error: true
+
+  - domain: mobile_app
+    type: notify
+    device_id: !input mobile_app_target
+    title: MPC Energy is offline
+    message: >-
+      Alive Time hasn't updated for {{ offline_minutes | int }} minutes.
+      {% if is_state(auto_control, 'off') %}Automatic Control is off, so Remote EMS was left alone.
+      {% elif states[ems_switch] is none %}The Remote EMS switch {{ ems_switch }} wasn't found, so the inverter may still be in its last mode.
+      {% else %}Turning off Remote EMS. Check that the inverter is in the right mode.{% endif %}
     data:
-      title: "MPC Add On Offline !!"
-      message: "Alive Time not updated for over {{ offline_duration }}."
-      target:
-        device_id: !input mobile_app_target
-      data:
-        channel: MPC Energy Manager Offline
-        importance: max
-
-  - action: switch.turn_off
-    metadata: {}
-    target:
-      entity_id: switch.sigen_plant_remote_ems_controlled_by_home_assistant
-    data: {}
-    
-mode: single
+      channel: MPC Energy Offline
+      importance: max

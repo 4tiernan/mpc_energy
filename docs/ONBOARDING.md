@@ -97,6 +97,6 @@ Save each page, then click **Restart Now** at the end.
 Having trouble? See [Troubleshooting](FAQ.md#troubleshooting).
 
 ## 6️⃣ Extras
-- **[Example dashboard](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/mpc_energy_dashboard.yaml)** with the main MPC Energy and Sigenergy entities.
+- **[Example dashboard](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/mpc_energy_dashboard.yaml)** with the main MPC Energy and Sigenergy entities. It's a whole dashboard view; the steps are at the top of the file.
 - **[Power flow card example](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/sunsynk_power_flow_card_example.yaml)** for Sigenergy. The example dashboard uses this card too. It needs the [Sunsynk Power Flow Card](https://github.com/slipx06/sunsynk-power-flow-card) by slipx06, which you can install from the Marketplace.
-- **[Offline monitor blueprint](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/alive_time_monitor_blueprint.yaml)** for Sigenergy. It notifies your phone and turns off Remote EMS if MPC Energy stops for 10 minutes. Check the switch entity ID matches yours.
+- **[Offline monitor blueprint](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/alive_time_monitor_blueprint.yaml)** for Sigenergy. It notifies your phone and turns off Remote EMS if MPC Energy stops for 10 minutes, so the inverter goes back to its own operating mode. To add it, go to **Settings → Automations & scenes → Blueprints → Import Blueprint** and paste the link. Remote EMS is left alone if Automatic Control is off.

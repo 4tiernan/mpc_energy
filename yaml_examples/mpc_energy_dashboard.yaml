@@ -1,5 +1,11 @@
-# Simply copy the following yaml into a custom manual yaml card in Home Assistant to view the example power flow card
-# Adjust the configued values for battery capacity, available pv, etc as required
+# Example dashboard view for MPC Energy with a Sigenergy system.
+# This is a whole view, not a card. To use it, edit a dashboard, add a new view, open the view's YAML editor
+# from its three dots menu and replace everything there with this file.
+#
+# Needs the Sunsynk Power Flow Card from the Marketplace: https://github.com/slipx06/sunsynk-power-flow-card
+# Adjust the battery power, solar sizes, number of solar strings, grid name and any entity IDs to suit your system.
+# If Remote EMS shows as not found, your install may use the older spelling:
+# switch.sigen_plant_remote_ems_controled_by_home_assistant
 
 type: sections
 max_columns: 4
@@ -126,10 +132,10 @@ sections:
           columns: 15
           rows: 8
       - type: gauge
-        min: 0
+        min: -10
         max: 50
         severity:
-          green: 0
+          green: -10
           yellow: 30
           red: 40
         grid_options:
@@ -138,22 +144,22 @@ sections:
         name: Import Price
         entity: sensor.mpc_energy_manager_device_general_price
       - type: gauge
-        min: 0
+        min: -10
         max: 50
         severity:
-          green: 0
-          yellow: 30
-          red: 40
+          red: -10
+          yellow: 0
+          green: 10
         grid_options:
           columns: 7
           rows: 3
         name: Export Price
         entity: sensor.mpc_energy_manager_device_feed_in_price
       - type: gauge
-        min: 0
+        min: -10
         max: 50
         severity:
-          green: 0
+          green: -10
           yellow: 10
           red: 30
         grid_options:
@@ -194,6 +200,9 @@ sections:
             name:
               type: entity
           - entity: sensor.mpc_energy_manager_device_max_forecasted_12hr_feed_in
+            name:
+              type: entity
+          - entity: sensor.mpc_energy_manager_device_next_grid_interaction
             name:
               type: entity
           - entity: sensor.mpc_energy_manager_device_remaining_api_calls
@@ -247,6 +256,27 @@ sections:
           rows: auto
       - type: entities
         entities:
+          - entity: sensor.mpc_energy_manager_device_excess_solar_remaining_today
+            name:
+              type: entity
+          - entity: sensor.mpc_energy_manager_device_excess_solar_tomorrow
+            name:
+              type: entity
+          - entity: sensor.mpc_energy_manager_device_excess_solar_day_after_tomorrow
+            name:
+              type: entity
+          - entity: sensor.mpc_energy_manager_device_curtailment_status
+            name:
+              type: entity
+          - entity: sensor.mpc_energy_manager_device_curtailment_limit
+            name:
+              type: entity
+        title: Excess Solar and Curtailment
+        grid_options:
+          columns: 10
+          rows: auto
+      - type: entities
+        entities:
           - entity: sensor.mpc_energy_manager_device_import_costs_today
             name:
               type: entity
@@ -264,5 +294,20 @@ sections:
             name:
               type: entity
         title: Finances
+        grid_options:
+          columns: 10
+          rows: auto
+      # EV controls, if you have an EV charger set up as an optional load.
+      # Replace my_ev with your EV's name, then remove the # from each line.
+      # - type: entities
+      #   entities:
+      #     - entity: select.mpc_energy_manager_device_my_ev_charging_mode
+      #     - entity: select.mpc_energy_manager_device_my_ev_ready_by_time
+      #     - entity: select.mpc_energy_manager_device_my_ev_charge_override
+      #     - entity: select.mpc_energy_manager_device_my_ev_charge_override_duration
+      #   title: EV Charging
+      #   grid_options:
+      #     columns: 10
+      #     rows: auto
     column_span: 4
 cards: []

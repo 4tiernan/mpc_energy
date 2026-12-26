@@ -65,6 +65,9 @@ This app will, by design, use your battery to try to decrease electricity costs.
 
 The software is provided as-is, without warranty of any kind. **MPC Energy and its developers are not responsible for any loss or damage caused by its use.**
 
+## 🐛 Reporting a Problem
+Check the [FAQ & Troubleshooting](https://4tiernan.github.io/mpc_energy/faq/) page first, then open a [GitHub issue](https://github.com/4tiernan/mpc_energy/issues/new/choose). **Bug reports must include info level logs.** See [how to get them](https://4tiernan.github.io/mpc_energy/faq/#getting-help).
+
 ## 🤝 Contributing
 Contributions are welcome! Whether you're fixing bugs, improving the optimisation logic, or enhancing documentation, please open a Pull Request. For major changes, please open an issue first to discuss what you would like to change. See [Development](https://4tiernan.github.io/mpc_energy/development/) to get started.
 

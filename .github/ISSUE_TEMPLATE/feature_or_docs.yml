@@ -1,0 +1,10 @@
+name: Feature request or docs issue
+description: Suggest an improvement, or report something unclear or wrong in the docs
+body:
+  - type: textarea
+    id: details
+    attributes:
+      label: What would you like added or changed?
+      description: For docs, include a link to the page.
+    validations:
+      required: true

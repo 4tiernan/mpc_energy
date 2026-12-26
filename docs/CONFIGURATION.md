@@ -54,7 +54,7 @@ Both also appear as Home Assistant notifications, whatever the Notification Type
 #### Battery discharge cost
 Divide the price of the battery packs (without the inverter or solar) by the total energy their warranty covers.
 
-For example, 5 packs that cost $8,320 in total, each covered for 23.77 MWh:
+For example, a SigEnergy stack with 5 x 8 kWh packs costs $8,320 total, each pack is covered for 23.77MWh thus:
 - Energy covered: 5 × 23.77 MWh = 118.85 MWh = 118,850 kWh
 - Cost: $8,320 ÷ 118,850 kWh = $0.07 per kWh = **7 c/kWh**
 
@@ -72,11 +72,11 @@ For example, 5 packs that cost $8,320 in total, each covered for 23.77 MWh:
 
 | Main breaker | Single phase | Three phase |
 |---|---|---|
-| 32 A | – | 20 kW |
-| 40 A | 8 kW | 25 kW |
-| 63 A | 14 kW | 40 kW |
-| 80 A | 17 kW | 50 kW |
-| 100 A | 20 kW | – |
+| 32 A | – | 22 kW |
+| 40 A | 7 kW | 27 kW |
+| 63 A | 14 kW | 43 kW |
+| 80 A | 18 kW | 55 kW |
+| 100 A | 23 kW | 68 kW |
 
 ### Sensors
 

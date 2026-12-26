@@ -1,0 +1,58 @@
+name: Bug report
+description: Something isn't working as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [FAQ & Troubleshooting](https://4tiernan.github.io/mpc_energy/faq/) page first.
+
+        **Info level logs are required.** Issues without them can't be investigated.
+  - type: input
+    id: version
+    attributes:
+      label: MPC Energy version
+      description: Shown on the app's page in Home Assistant.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Battery system and retailer
+      placeholder: e.g. Sigenergy, Amber
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include when it happened, so it can be found in the log.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Info level logs
+      description: |
+        1. In the MPC Energy web UI, open **General Configuration** and set **System Log Level** to `info`. Save, then restart MPC Energy.
+        2. Wait for the problem to happen again.
+        3. Copy the log from the app's **Log** tab in Home Assistant, from startup until after the problem.
+
+        Remove private details first, such as API keys, your Amber Site ID and your NMI.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: For problems with the plan, include a screenshot of the dashboard.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: My log was recorded at `info` level (or `debug`) and includes the problem.
+          required: true
+        - label: I've removed private details from the log and screenshots.
+          required: true

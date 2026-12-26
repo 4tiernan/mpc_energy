@@ -107,7 +107,14 @@ The import price is raised to 10 c/kWh above the export price for those times, a
 | **App crashes on Proxmox** | Set the virtual machine's CPU type to `host`, not `kvm64`. |
 
 ## Getting help
-1. Check the app's **Log** tab. If the app won't start, check the Supervisor log too.
-2. Open a [GitHub issue](https://github.com/4tiernan/mpc_energy/issues) with your version, the relevant log and a screenshot of the plan. Remove API keys and other private details first.
+If the problem isn't covered above, open a [GitHub issue](https://github.com/4tiernan/mpc_energy/issues/new/choose).
 
-If something in these docs is unclear, open an issue with the documentation label.
+> ⚠️ **Info level logs are required for all bug reports.** Without them, the problem can't be investigated.
+
+1. On the web UI's **General Configuration** page, set **System Log Level** to `info`. Save, then restart MPC Energy.
+2. Wait for the problem to happen again.
+3. Copy the log from the app's **Log** tab in Home Assistant, from startup until after the problem. If the app won't start, include the Supervisor log too.
+4. Remove private details, such as API keys, your Amber Site ID and your NMI.
+5. Open the issue with your MPC Energy version, what happened and when, and the log. For problems with the plan, add a screenshot of the dashboard.
+
+You can also open an issue to suggest a feature, or if something in these docs is unclear. Those don't need logs.

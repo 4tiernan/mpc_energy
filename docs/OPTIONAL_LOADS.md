@@ -128,7 +128,7 @@ All need a **Nominal AC Voltage** and the [limits above](#charger-and-car-limits
 | **System Type** | See [below](#system-types). |
 | **Heat Pump COP** | Heat added per kWh of electricity, usually 3 to 4.5. Heat pumps only. |
 | **Min / Max Tank Temp** (°C) * | The range to plan within. Below the minimum, the tank is heated straight away. |
-| **Tank Temperature Entity** * | In °C. |
+| **Tank Temperature Entity** * | A sensor entity that measures the tank temperature in °C. |
 | **Tank Volume** (L) * | The physical water storage capacity of your hot water tank. |
 | **Rated Power** (kW) * | Electricity used while heating. For a heat pump, that's the electrical input and not the heat output. |
 | **Heater Power Entity** and **Unit** | Optional but recommended, as it makes the heat loss forecast more accurate. |

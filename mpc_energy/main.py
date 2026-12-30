@@ -387,7 +387,7 @@ def set_sensor_if_changed(sensor: object, value: object) -> None:
     """Set a sensor state only when a new value differs from the last cached value."""
     cache_key = id(sensor)
     if sensor_state_cache.get(cache_key) != value:
-        sensor.set_state(value)
+        sensor.set_state(value, force_update=True) # The MQTT library skips unchanged states itself, which would stop them being republished after HA restarts
         sensor_state_cache[cache_key] = value
 
 def set_attributes_if_changed(sensor: object, attributes: dict) -> None:

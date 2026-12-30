@@ -61,7 +61,7 @@ ENTITIES_EXIST = check_entity_exists("homeassistant/switch/MPC-Energy-Manager-De
 def CreateSensor(name, unique_id, unit_of_measurement, state_class="measurement", device_class=None):
     sensor_info = SensorInfo(name=name, unique_id=uid(unique_id), device=device_info, unit_of_measurement=unit_of_measurement, state_class=state_class, device_class=device_class, retain=True)
     sensor_settings = Settings(mqtt=mqtt_settings, entity=sensor_info)
-    return Sensor(sensor_settings)
+    return Sensor(sensor_settings, retain=True) # Retained so HA gets the latest state after it restarts
 
 class CreateSelectInput():
     def __init__(self, name, unique_id, options):
@@ -76,7 +76,7 @@ class CreateSelectInput():
 
         # Create the Select entity, which also sets up its MQTT client and subscription
         # The command_callback will handle future commands from HA
-        self.entity = Select(settings, self.callback_function)
+        self.entity = Select(settings, self.callback_function, retain=True)
         
         if ENTITIES_EXIST:
             # Attempt to read the retained state from the MQTT broker for this entity's state_topic
@@ -195,7 +195,7 @@ class CreateNumberInput():
         number_info = NumberInfo(name=name, unique_id=uid(unique_id), device=device_info, min=0, max=50, mode="box", step=1, unit_of_measurement=unit_of_measurement, retain=True)
         settings = Settings(mqtt=mqtt_settings, entity=number_info)
         # Send an MQTT message to confirm to HA that the value was changed
-        self.entity = Number(settings, self.callback_function)
+        self.entity = Number(settings, self.callback_function, retain=True)
         
     def callback_function(self, client: Client, user_data, message: MQTTMessage):
         self.value = int(message.payload.decode())
@@ -208,7 +208,7 @@ class CreateText():
         self.value = None
         number_info = NumberInfo(name=name, unique_id=uid(unique_id), device=device_info, min=0, max=50, mode="box", step=1, unit_of_measurement=unit_of_measurement, retain=True)
         settings = Settings(mqtt=mqtt_settings, entity=number_info)
-        self.entity = Number(settings, self.callback_function)
+        self.entity = Number(settings, self.callback_function, retain=True)
         
     def callback_function(self, client: Client, user_data, message: MQTTMessage):
         self.value = int(message.payload.decode())
@@ -229,7 +229,7 @@ class CreateSwitchInput():
 
         settings = Settings(mqtt=mqtt_settings, entity=switch_info)
 
-        self.entity = Switch(settings, self.callback_function)
+        self.entity = Switch(settings, self.callback_function, retain=True)
 
         # Set initial state
         #self.entity.off()

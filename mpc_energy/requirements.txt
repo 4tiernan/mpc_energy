@@ -5,7 +5,7 @@ streamlit
 plotly
 streamlit-autorefresh
 paho-mqtt
-ha-mqtt-discoverable
+ha-mqtt-discoverable==0.27.0
 colorlog
 dash
 pyyaml

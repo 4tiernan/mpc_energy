@@ -213,12 +213,53 @@ def FailSafe(e: Exception) -> None:
         time.sleep(1)    
         
 
-def check_solcast_day_entities(ha) -> None:
-    """Check the Solcast day 5-7 entities can be read, and stop if they can't.
+SOLCAST_NOTIFICATION_ID = "mpc_energy_solcast_days"
+
+def wait_in_self_consumption(ha, ready) -> None:
+    """Hold the plant in self consumption until ready() returns True, for when startup can't continue yet.
+
+    ready is checked every minute. If it raises, that counts as not ready.
+
+    Only controls the plant while Automatic Control is on. That's checked repeatedly, as its state arrives over MQTT
+    shortly after startup, and failures are retried in case the plant is temporarily unavailable.
+    """
+    safe_plant = None
+    in_self_consumption = False
+    last_error = None
+    next_attempt_timestamp = 0
+    next_ready_check_timestamp = time.time() + 60
+    while True:
+        handle_restart()
+        if time.time() >= next_ready_check_timestamp:
+            try:
+                if ready():
+                    return
+            except Exception as e:
+                logger.debug(f"Couldn't check whether startup can continue: {e}")
+            next_ready_check_timestamp = time.time() + 60
+        if not ha_mqtt.automatic_control_switch.state:
+            in_self_consumption = False # Set it again if Automatic Control is turned back on
+        elif not in_self_consumption and time.time() >= next_attempt_timestamp:
+            try:
+                if safe_plant is None:
+                    safe_plant = GetPlant(ha, [])
+                safe_plant.self_consumption()
+                in_self_consumption = True
+                last_error = None
+                logger.warning("Put the system into self consumption, as MPC Energy can't start yet.")
+            except Exception as e:
+                next_attempt_timestamp = time.time() + 30
+                if str(e) != last_error: # Don't repeat the same error every 30 seconds
+                    last_error = str(e)
+                    logger.error(f"Failed to put the system into self consumption, retrying every 30 seconds: {e}")
+        time.sleep(1)
+
+def find_solcast_day_problems(ha) -> list[str]:
+    """Check the Solcast day 5-7 entities can be read, and return a description of each one that can't.
 
     An entity entered on the Solar Forecast Configuration page is checked as is. An empty one is worked out from the
     day 4 entity by changing the day number, checked, and only saved to the config (so it shows on the page) once it
-    passes. The 7 day MPC horizon needs all three. If Home Assistant can't be reached, raise so startup retries instead.
+    passes. If Home Assistant can't be reached, raise instead.
     """
     day_4 = config_manager.solcast_forecast_day_4_entity_id
     problems = []
@@ -251,20 +292,50 @@ def check_solcast_day_entities(ha) -> None:
             setattr(config_manager, key, entity_id)
         logger.info(f"Found and saved the Solcast forecast entities: {', '.join(tested_good.values())}")
 
-    if not problems:
-        return
+    return problems
 
+def check_solcast_day_entities(ha) -> None:
+    """Make sure the Solcast day 5-7 entities can be read, as the 7 day MPC horizon needs all three.
+
+    If they can't, notify and wait in self consumption until they can.
+    """
+    problems = find_solcast_day_problems(ha)
+    if problems:
+        report_solcast_day_problems(ha, problems)
+        wait_in_self_consumption(ha, ready=lambda: not find_solcast_day_problems(ha))
+        logger.info("The Solcast forecast entities can be read now, continuing startup.")
+
+    try:
+        ha.call_service("persistent_notification", "dismiss", {"notification_id": SOLCAST_NOTIFICATION_ID})
+    except Exception as e:
+        logger.debug(f"Couldn't dismiss the Solcast notification. Error: {e}")
+
+def report_solcast_day_problems(ha, problems: list[str]) -> None:
+    """Log the Solcast day entities that couldn't be read and how to fix them, and notify in Home Assistant."""
+    day_4 = config_manager.solcast_forecast_day_4_entity_id
     logger.error(
         "MPC Energy plans 7 days ahead and needs the Solcast Forecast Day 5, 6 and 7 entities, but couldn't read them:\n  - "
         + "\n  - ".join(problems)
         + "\nTo fix this: in Home Assistant go to Settings > Devices & Services > Solcast PV Forecast, open the entities list, "
-        "enable 'Forecast Day 5', 'Forecast Day 6' and 'Forecast Day 7' (they're disabled by default) and wait a minute for them to update. "
-        "Then on the 'Solar Forecast Configuration' page either enter the Day 5, 6 and 7 entities, or leave them empty to have them "
-        f"worked out from your Day 4 entity ('{day_4}'), and restart MPC Energy."
+        "enable 'Forecast Day 5', 'Forecast Day 6' and 'Forecast Day 7' (they're disabled by default). "
+        "On the 'Solar Forecast Configuration' page either enter the Day 5, 6 and 7 entities, or leave them empty to have them "
+        f"worked out from your Day 4 entity ('{day_4}'). They're checked again every minute, and MPC Energy starts once they can be read."
     )
-    while True:
-        handle_restart()
-        time.sleep(1)
+    try:
+        ha.create_persistent_notification(
+            title="MPC Energy: Solcast Forecast Days Missing",
+            message=(
+                "MPC Energy can't start because it couldn't read these Solcast forecast entities:\n\n- "
+                + "\n- ".join(problems)
+                + "\n\nUntil this is fixed, your battery won't be optimised. If Automatic Control is on, it's put into self consumption.\n\n"
+                "To fix this, go to **Settings > Devices & Services > Solcast PV Forecast** and enable **Forecast Day 5**, "
+                "**Forecast Day 6** and **Forecast Day 7**. MPC Energy checks again every minute and starts once it can read them. "
+                "If they're already enabled, check the entities on the Solar Forecast Configuration page."
+            ),
+            notification_id=SOLCAST_NOTIFICATION_ID,
+        )
+    except Exception as e:
+        logger.error(f"Failed to create the Home Assistant notification for the missing Solcast entities: {e}")
 
 def check_entity_units() -> None:
     """Log an error for each configured entity that isn't in the unit its setting expects."""

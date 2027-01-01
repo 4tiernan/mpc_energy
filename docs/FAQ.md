@@ -62,7 +62,7 @@ Check the entity is enabled in Home Assistant and spelt correctly in your settin
 ---
 
 ### `MPC Energy plans 7 days ahead and needs the Solcast Forecast Day 5, 6 and 7 entities`
-Enable them in the Solcast integration, wait a minute, then restart MPC Energy.
+Enable them in the Solcast integration. MPC Energy checks again every minute and starts once it can read them. Until then you'll see a Home Assistant notification, and the battery is put into Self Consumption if Automatic Control is on.
 
 ---
 

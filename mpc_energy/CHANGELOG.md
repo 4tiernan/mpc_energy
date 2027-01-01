@@ -21,6 +21,7 @@
 * Fixed the offline monitor blueprint not notifying the selected phone. It now also works after a Home Assistant restart and lets you choose the entities. <font color="red">Re-import the blueprint to get the fix.</font>
 * Updated the example dashboard with the newer sensors.
 * Fixed entities going back to old values after a Home Assistant restart and staying there until they next changed.
+* If the Solcast day 5, 6 or 7 entities can't be read on startup, you now get a Home Assistant notification, and the battery is put into Self Consumption if Automatic Control is on. They're checked again every minute, so MPC Energy starts by itself once they're available.
 
 ## 1.0.0
 * <font color="red">**Breaking:**</font> Increased the MPC forecast horizon from 72 hours to 7 days. Enable the Solcast `Forecast Day 5`, `Forecast Day 6` and `Forecast Day 7` entities in Home Assistant before updating; MPC Energy won't start without them. They're filled in on the Solar Forecast Configuration page automatically once found.

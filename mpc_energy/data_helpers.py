@@ -4,6 +4,8 @@ import pandas as pd
 from dataclasses import dataclass
 from typing import Any, List, Union, Tuple, Optional
 
+HISTORY_BIN_MINUTES = 5 # Length of the bins that history is kept in
+
 @dataclass
 class BinnedStateClass:
     """A single time-binned historical sample with the raw values and the aggregated value."""

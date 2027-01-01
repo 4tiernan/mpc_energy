@@ -6,6 +6,7 @@ import numpy as np
 from loads.optional_loads import load_optional_load_instances
 from ha_api import HomeAssistantAPI
 import const
+import entity_history
 from web_dashboard.common import docs_link, render_sidebar
 from loads.EV_plug_forecast import PlugInForecast
 
@@ -18,6 +19,7 @@ st.caption("Daily energy used by each optional load (EV driving or hot water los
 
 if "ha" not in st.session_state:
     st.session_state.ha = HomeAssistantAPI(base_url=const.HA_API_URL, token=const.HA_TOKEN)
+    st.session_state.ha.history_store = entity_history.shared_store()
 
 ha = st.session_state.ha
 opt_loads = load_optional_load_instances(ha, ha.local_tz, None)
@@ -34,7 +36,7 @@ is_solar_hw = getattr(load, "hot_water_type", None) == "solar" # Gains heat on i
 default_days = min(load.level_delta_history_days(), 56)
 c_days, c_day = st.columns([3, 1])
 days_to_analyze = c_days.slider("Historical Days to Analyze", 1, 56, default_days, key=f"days_{selected_load_name}",
-                                help=f"The MPC uses {load.level_delta_history_days()} days for this load. Home Assistant keeps 10 days of history by default.")
+                                help=f"The MPC uses {load.level_delta_history_days()} days for this load. Older days may be missing until MPC Energy has been running for that long.")
 day_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 selected_day = datetime.datetime.now(ha.local_tz).weekday()
 if is_ev:

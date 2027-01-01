@@ -166,4 +166,5 @@ Settings are kept in the app's `/data` folder, so they survive updates.
 | `plant_config.json` | Plant settings |
 | `optional_loads.json` | Optional loads |
 | `billing_history.json` | Each day's grid energy and cost, for the [Bill Forecast](DASHBOARD.md#bill-forecast) |
+| `entity_history.db` | [Saved history](HOW_IT_WORKS.md#saved-history) for the forecasts. It's safe to delete while the app is stopped, but history older than Home Assistant keeps is lost. |
 | `options.json` | The app's Configuration tab in Home Assistant |

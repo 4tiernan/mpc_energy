@@ -23,6 +23,7 @@ There's no linter or local build step. The add-on is built by Home Assistant fro
 **Two processes.** `main.py` is the controller, and starts the Streamlit dashboard (`web_dashboard/webserver.py`) as a subprocess. They share no memory, and communicate only through:
 - MQTT: the plan (`home/mpc/output`) and Decision Explainer requests and responses (`home/mpc/explainer/*`)
 - JSON files in `/data`: `mpc_config.json`, `plant_config.json`, `optional_loads.json`. Dashboard pages write them, and the controller reads them at startup.
+- `/data/entity_history.db`: saved entity history (`entity_history.py`), which both read and fill
 - `/data/restart_signal`: written by the dashboard's restart button, and makes the controller re-exec itself
 - A temp file of recent warnings and errors, shown as dashboard banners (`recent_issues.py`)
 

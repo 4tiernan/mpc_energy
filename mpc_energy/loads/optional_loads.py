@@ -6,6 +6,7 @@ import numpy as np
 from mpc_logger import logger
 from ha_api import HomeAssistantAPI
 import data_helpers
+import entity_history
 from unit_check import power_scale_factor
 import datetime
 import time
@@ -114,6 +115,7 @@ class OptionalLoad:
         self.daily_charged_kwh = {} # date -> energy charged that day (kWh), for the same days, when there's a power entity
         self.last_profile_update_timestamp = 0
         self.last_profile_days_ago = 0
+        self.last_profile_backfill_version = 0
 
     @classmethod
     def from_dict(cls, item: dict[str, Any]) -> Any:
@@ -138,7 +140,6 @@ class OptionalLoad:
         start: datetime.datetime | None = None,
         end: datetime.datetime | None = None,
         hours: float | None = None,
-        bin_period: int = 5,
     ) -> list[data_helpers.BinnedStateClass] | None:
         """Fetch and bin historical power data for this optional load, in kW."""
         if not self.power_entity_id: return None
@@ -146,20 +147,20 @@ class OptionalLoad:
         if hours is not None and (start is None or end is None):
             start, end = data_helpers.get_time_range_from_hours(hours, self.local_tz)
 
-        history = data_helpers.power_history_unavailable_as_zero(self.ha.get_history(self.power_entity_id, start_time=start, end_time=end))
-        #logger.debug(f"Raw history for opt load '{self.name}' (entity '{self.power_entity_id}') from {start} to {end}: {history}")
-        if not history: return None
+        history = entity_history.get_binned_history(
+            self.ha, self.power_entity_id, start, end, interpolation_method="step", unavailable_as_zero=True, gaps_as_none=True)
+        if history.first_reading_time is None: return None
         
         requested_seconds = max((end - start).total_seconds(), 1.0)
         # A reading holds until the next one, so the data covers everything from the first reading to the end of the window
-        data_span_seconds = max((end - history[0].time).total_seconds(), 0.0)
+        data_span_seconds = max((end - history.first_reading_time).total_seconds(), 0.0)
         coverage = data_span_seconds / requested_seconds
         
         if coverage < 0.5:
             logger.warning(f"Insufficient history coverage ({round(coverage*100)}%) for optional load {self.name} with power entity '{self.power_entity_id}'. Skipping debias.")
             return None
             
-        binned = data_helpers.bin_data(history, bin_period, start, end, interpolation_method="step")
+        binned = history.bins
         for b in binned: # Scaled after binning, which rounds to 2 decimal places
             if b.avg_state is not None:
                 b.avg_state *= self.power_scale_factor
@@ -184,8 +185,10 @@ class OptionalLoad:
                 progress(fraction, text)
 
         now_ts = time.time()
+        backfill_version = entity_history.backfill_version(self.ha)
         if (self.avg_delta_profile is not None and
             self.last_profile_days_ago == days_ago and
+            self.last_profile_backfill_version == backfill_version and
             now_ts - self.last_profile_update_timestamp < hours_update_interval * 3600):
             return self.avg_delta_profile
 
@@ -197,22 +200,28 @@ class OptionalLoad:
         if not self.level_entity_id:
             return None
 
+        # While older history is still being read in the background, use what's there so far
+        start = entity_history.ready_from(self.ha, list(self.history_entities()), start, rounded_now)
+        if rounded_now - start < datetime.timedelta(days=min(days_ago, 1)):
+            start = rounded_now - datetime.timedelta(days=min(days_ago, 1))
+
         # Get history for both level (SOC/Temp) and Power
         report(0.0, f"Fetching {days_ago} days of level history for '{self.level_entity_id}'...")
-        h_level = self.ha.get_history(self.level_entity_id, start_time=start, end_time=rounded_now)
+        level_history = entity_history.get_binned_history(self.ha, self.level_entity_id, start, rounded_now, gaps_as_none=True)
         # Binning back-fills before the first reading, e.g. when Home Assistant keeps less history than requested. Those
         # bins aren't real data, so they're skipped below.
-        first_level_time = min((h.time for h in h_level if h.state is not None), default=None) if h_level else None
-        b_level = data_helpers.bin_data(h_level, bin_period, start, rounded_now)
+        first_level_time = level_history.first_valid_time
+        b_level = level_history.bins
         
         # Optional: Get power history to filter out charging periods
         b_power = []
         first_power_time = None
         if self.power_entity_id:
             report(0.4, f"Fetching {days_ago} days of power history for '{self.power_entity_id}'...")
-            h_power = data_helpers.power_history_unavailable_as_zero(self.ha.get_history(self.power_entity_id, start_time=start, end_time=rounded_now))
-            first_power_time = h_power[0].time if h_power else None
-            b_power = data_helpers.bin_data(h_power, bin_period, start, rounded_now, interpolation_method="step") # Power holds its value until the next update
+            power_history = entity_history.get_binned_history(
+                self.ha, self.power_entity_id, start, rounded_now, interpolation_method="step", unavailable_as_zero=True, gaps_as_none=True) # Power holds its value until the next update
+            first_power_time = power_history.first_reading_time
+            b_power = power_history.bins
 
         report(0.8, "Building the profile...")
         if not b_level or len(b_level) < 2:
@@ -321,6 +330,7 @@ class OptionalLoad:
         self.avg_delta_profile = {all_tods[j]: smoothed[j] for j in range(288)}
         self.last_profile_update_timestamp = now_ts
         self.last_profile_days_ago = days_ago
+        self.last_profile_backfill_version = backfill_version
         return self.avg_delta_profile
 
     def _learn_from_daily_deltas(self, daily_deltas: dict[datetime.date, np.ndarray], start: datetime.datetime, end: datetime.datetime) -> None:
@@ -375,6 +385,13 @@ class OptionalLoad:
     def level_delta_history_days(self) -> int:
         """Days of history used to build the level change profile."""
         return 14
+
+    def history_entities(self) -> dict[str, int]:
+        """Entities the forecast is built from, and the days of history it uses. They're kept in MPC Energy's own database."""
+        if not getattr(self, "level_entity_id", ""):
+            return {}
+        days = self.level_delta_history_days()
+        return {entity_id: days for entity_id in (self.level_entity_id, self.power_entity_id) if entity_id}
 
     def forecast_level_delta(self, time_index) -> np.ndarray:
         """Predicts the rate of level change based on time of day profile."""

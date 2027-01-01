@@ -54,6 +54,18 @@ BILLING_RETRY_S = 30*60             # Wait this long after failing to record a d
 BILLING_RETRY_DAY_S = 6*60*60       # Wait this long before trying the day that failed, so it can't hold up the others
 
 
+# ---------- Saved entity history ----------
+HISTORY_KEEP_DAYS = 63              # Days of history to keep in the database. Forecasts use up to 8 weeks.
+HISTORY_STARTUP_LOAD_DAYS = 3       # Days of household load history to wait for on startup. The rest is read in the background.
+HISTORY_SETTLE_S = 60*60            # Only save history older than this, as Home Assistant can be slow to save readings (e.g. during its nightly purge)
+HISTORY_TOP_UP_S = 60*60            # Time between adding new history to the database
+HISTORY_BACKFILL_PAUSE_S = 0.5      # Pause after each day read in the background
+HISTORY_BACKFILL_RETRY_S = 5*60     # Wait this long after a failure
+HISTORY_RECHECK_S = 24*60*60        # Ask again this often for times Home Assistant had no history for...
+HISTORY_RECHECK_RECENT_S = 60*60    # ...or this often for the last 2 days
+HISTORY_DB_RETRY_S = 10*60          # Use Home Assistant directly for this long after a database error
+
+
 # ---------- Notifications ----------
 # Only notify about errors that keep happening. A single failure (e.g. the plant dropping off for a second) is
 # logged but not sent to notification channels unless it recurs this many times within the window.

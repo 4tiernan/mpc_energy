@@ -25,6 +25,7 @@ Paths are inside `mpc_energy/`.
 | `recent_issues.py` | Passes warnings and errors to the dashboard's banners |
 | `decision_explainer/` | Answers questions from the Decision Explainer page |
 | `billing/` | Records each day's grid costs, and works out the bill forecast for its dashboard page |
+| `entity_history.py` | Saved history database, and filling it in the background |
 | `data_helpers.py` | Puts history into 5 minute bins |
 | `plants/` | Base plant with the load and solar forecasts, and a class for each brand |
 | `loads/` | Base optional load, and the EV, hot water and timed loads |
@@ -35,10 +36,20 @@ Paths are inside `mpc_energy/`.
 `PlantControl.py` and `energy_controller.py` are the old controller. `main.py` still imports them but doesn't use them.
 
 ## Adding support for new hardware
-- **Plant:** subclass `BasePlant`, then add it to `plants/plant_manager.py` and `plant_config_page.py`.
+- **Plant:** subclass `BasePlant`, then put current readings in `update_state`, which must not load history as it runs before the battery is put into self consumption. Then add it to `plants/plant_manager.py` and `plant_config_page.py`.
 - **EV charger:** subclass `EVCharger` and call `set_limits` before `super().__init__`. Set `controls_home_car` if it controls the car and not the charger. Then add it to `charger_models` and `create_charger_instance` in `EV_charger.py`, `load_validation.py` and `optional_loads_page.py`.
 - **Optional load:** subclass `OptionalLoad`, then add it to `create_load_instance` in `optional_loads.py`, `load_validation.py` and `optional_loads_page.py`.
 - **Retailer:** return a `price_data` object from `get_data`, then add it to `main.py` and `02_Retailer_Configuration.py`.
+
+## Entity history
+Use `entity_history.get_binned_history` for anything in 5 minute bins. It reads `/data/entity_history.db` (SQLite) first, and only requests what's missing from Home Assistant. Use `ha.get_history` directly only when exact readings are needed.
+
+- Each 5 minutes has the average, the last reading and how many readings there were, as Home Assistant reported them. Units and signs are converted when reading, so changing a setting doesn't affect what's saved.
+- The last hour is never saved, as Home Assistant can be slow to record it.
+- Times with no history in Home Assistant are saved as gaps, and checked again daily.
+- `HistoryBackfill` is a thread in the controller that reads older history, newest first, then tops it up hourly. Entities come from `history_entities()` on the plant and optional loads, so add any new long forecasts there.
+- While it's running, `ready_from` says how far back a forecast can read without waiting, and `backfill_version` changes when it should be built again.
+- The dashboard uses the same database, without the background thread.
 
 ## Inverter control modes
 

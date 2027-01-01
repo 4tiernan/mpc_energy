@@ -102,13 +102,13 @@ def check_recorder_history(ha, required_days: int) -> None:
 
         message = (
             f"Home Assistant only keeps {keep_days} days of history (the recorder's `purge_keep_days`), but MPC Energy's "
-            f"load and EV forecasts learn each day of the week from up to {required_days} days. They still work with less, "
-            f"but are more accurate with more history.\n\n"
-            f"To fix this, add the following to your `configuration.yaml` and restart Home Assistant:\n"
+            f"load and EV forecasts learn each day of the week from up to {required_days} days. MPC Energy saves its own copy, so its history "
+            f"still builds up over time. Keeping more in Home Assistant is a backup, for if MPC Energy is reinstalled or off for a long time.\n\n"
+            f"To keep more, add the following to your `configuration.yaml` and restart Home Assistant:\n"
             f"```yaml\nrecorder:\n  purge_keep_days: {required_days}\n```\n"
             f"This uses more disk space for the Home Assistant database."
         )
-        logger.warning(f"Home Assistant's recorder only keeps {keep_days} days of history; MPC Energy's forecasts use up to {required_days}. Set the recorder's purge_keep_days to {required_days} or more.")
+        logger.warning(f"Home Assistant's recorder only keeps {keep_days} days of history; MPC Energy's forecasts use up to {required_days}. MPC Energy saves its own copy, so this fills up over time. Set the recorder's purge_keep_days to {required_days} or more to have a backup.")
         ha.create_persistent_notification(title="MPC Energy: Increase Home Assistant History", message=message, notification_id=NOTIFICATION_ID)
     except Exception as e:
         logger.debug(f"Couldn't check the recorder's purge_keep_days. Error: {e}")

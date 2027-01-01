@@ -34,6 +34,10 @@ class HomeAssistantAPI:
         self.local_tz = self.get_timezone()
         self.ha_went_down_flag = False
 
+        # Saved history, used by entity_history.get_binned_history. Set by whoever creates this, otherwise history always comes from Home Assistant.
+        self.history_store = None
+        self.history_backfill = None
+
     def get_timezone(self) -> ZoneInfo:
         url = f"{self.base_url}/api/config"
         try:

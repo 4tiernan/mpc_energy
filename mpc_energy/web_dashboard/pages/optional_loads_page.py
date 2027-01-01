@@ -152,7 +152,7 @@ for idx, row in enumerate(rows):
                     "enough before it's expected to leave to stay above the Min Battery SOC while it's away, while still charging at the best times. "
                     "When off, the plan assumes the EV stays plugged in (or unplugged) as it is now. "
                     "Uses the plugged in entity's Home Assistant history, which is kept for 10 days by default "
-                    "(increase the recorder's purge_keep_days to use more weeks). Needs at least 7 days of history."
+                    "(MPC Energy saves the history, so more weeks build up over time). Needs at least 7 days of history."
                 ),
             )
             week_options = [2, 4, 6, 8]

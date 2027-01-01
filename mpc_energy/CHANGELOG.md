@@ -1,6 +1,9 @@
 ## 2.1.0
 * Added a Bill Forecast page, which predicts your bill from your billing period, billing frequency, daily charge, other fees and government grants. It's only an estimate, so use it as an approximate guide and don't rely on it.
 * The Bill Forecast page also shows when your grid power cost the most during the billing period, and what you could have saved by using it at a cheaper time.
+* Much faster restarts. MPC Energy now saves the history its forecasts use in its own database, so it only asks Home Assistant for what's new. The first start after this update still has to read all of it, but now does most of that in the background while it runs.
+* Forecasts can now use up to 28 days of history (or 8 weeks for Plugged In Forecasting) even if Home Assistant keeps less, as MPC Energy saves its own copy. This builds up over time.
+* Fixed the battery staying in its last mode while history loaded on startup, which could be importing or exporting for several minutes. With Automatic Control on, it's now put into Self Consumption first.
 
 
 ## 2.0.0

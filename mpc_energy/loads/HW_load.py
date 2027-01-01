@@ -7,6 +7,7 @@ import datetime
 import time
 import data_helpers
 import config_manager
+import entity_history
 from loads.on_off_control import on_off_schedule
 from loads.sanitisation import INTERVAL_SECONDS, MIN_SANITISE_TEMP, SanitisationTracker, choose_sanitise_slot
 from loads.solar_gain import SolarGainModel, fit_solar_gain
@@ -152,11 +153,13 @@ class HWLoad(OptionalLoad):
     def prepare_forecast(self) -> None:
         """Build the forecast from history at startup, so the first plan doesn't have to wait for it."""
         started = time.time()
-        logger.info(f"Building the forecast for hot water load '{self.name}' from up to {self.level_delta_history_days()} days of history. This can take a few minutes.")
+        logger.info(f"Building the forecast for hot water load '{self.name}' from up to {self.level_delta_history_days()} days of history.")
         try:
             profile = self.get_level_delta_avg(days_ago=self.level_delta_history_days())
             self._start_sanitise_tracker()
-            if profile is None:
+            if entity_history.backfill_pending(self.ha):
+                logger.info(f"The forecast for hot water load '{self.name}' will improve as older history is read in the background.")
+            elif profile is None:
                 logger.warning(f"No temperature history found for hot water load '{self.name}', so its usage and heat losses can't be forecast yet. Check the Tank Temperature Entity ID.")
             else:
                 logger.info(f"Built the forecast for hot water load '{self.name}' ({time.time() - started:.0f} s).")
@@ -167,6 +170,12 @@ class HWLoad(OptionalLoad):
         """Solar needs a mix of sunny and cloudy days to learn from."""
         return 28 if self.hot_water_type == "solar" else super().level_delta_history_days()
 
+    def history_entities(self) -> dict[str, int]:
+        entities = super().history_entities()
+        if self.hot_water_type == "solar" and entities:
+            entities[config_manager.solcast_forecast_day_entity_ids()[0]] = self.level_delta_history_days()
+        return entities
+
     def _learn_from_daily_deltas(self, daily_deltas, start, end) -> None:
         if self.hot_water_type != "solar":
             return
@@ -174,9 +183,12 @@ class HWLoad(OptionalLoad):
         try:
             entity_id = config_manager.solcast_forecast_day_entity_ids()[0]
             daily_forecast = {}
-            for h in self.ha.get_history(entity_id, start_time=start, end_time=end):
-                if h.state is not None and h.time.hour < 18: # The day's latest forecast, well before the sensor moves on to the next day
-                    daily_forecast[h.time.date()] = h.state
+            for b in entity_history.get_binned_history(self.ha, entity_id, start, end, string_state=True, gaps_as_none=True).bins:
+                if b.time.hour < 18: # The day's latest forecast, well before the sensor moves on to the next day
+                    try:
+                        daily_forecast[b.time.date()] = float(b.avg_state)
+                    except (TypeError, ValueError):
+                        pass # Unavailable
             self.solar_gain_model = fit_solar_gain(daily_deltas, daily_forecast)
         except Exception as e:
             logger.warning(f"Failed to learn the solar heating of hot water load '{self.name}' from past solar forecasts. Error: {e}")

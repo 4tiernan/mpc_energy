@@ -3,6 +3,7 @@ import time
 import numpy as np
 from mpc_logger import logger
 import data_helpers
+import entity_history
 
 
 class PlugInForecast:
@@ -26,11 +27,14 @@ class PlugInForecast:
 
         self.profile = None # [weekday, slot] -> fraction of time plugged in
         self.last_update_timestamp = 0.0
+        self.last_backfill_version = 0
 
     def get_profile(self) -> np.ndarray | None:
         """The weekly plugged in profile, rebuilt from history once a day. None if there isn't enough history."""
-        if time.time() - self.last_update_timestamp < self.UPDATE_INTERVAL_SECONDS:
+        backfill_version = entity_history.backfill_version(self.ha)
+        if time.time() - self.last_update_timestamp < self.UPDATE_INTERVAL_SECONDS and backfill_version == self.last_backfill_version:
             return self.profile
+        self.last_backfill_version = backfill_version
         self.last_update_timestamp = time.time() # Don't retry a failed build every MPC run
 
         entity_id = self.charger.plugged_in_history_entity_id() if self.charger else ""
@@ -41,16 +45,19 @@ class PlugInForecast:
 
         end = data_helpers.round_minutes(datetime.datetime.now(self.local_tz), self.BIN_MINUTES)
         start = end - datetime.timedelta(weeks=self.weeks)
-        history = self.ha.get_history(entity_id, start_time=start, end_time=end, type=str)
-        if not history:
+        pending = entity_history.backfill_pending(self.ha) # Older history is still being read, so use what's there so far
+        start = min(entity_history.ready_from(self.ha, [entity_id], start, end), end - datetime.timedelta(days=1))
+        history = entity_history.get_binned_history(self.ha, entity_id, start, end, string_state=True, gaps_as_none=True, warn_if_empty=False)
+        if history.first_reading_time is None:
+            if pending:
+                return self.profile
             logger.warning(f"EV '{self.name}' plugged in forecasting found no history for '{entity_id}'. Using the current plugged in state only.")
             self.profile = None
             return None
 
-        bins = data_helpers.bin_data(history, self.BIN_MINUTES, start, end, string_state=True)
         plugged_sum = np.zeros((7, self.SLOTS_PER_DAY))
         sample_count = np.zeros((7, self.SLOTS_PER_DAY))
-        for b in bins:
+        for b in history.bins:
             plugged = self.charger.state_means_plugged_in(b.avg_state)
             if plugged is None:
                 continue # No data (before the history starts, or the entity was unavailable)
@@ -60,6 +67,8 @@ class PlugInForecast:
 
         days_of_history = sample_count.sum() / self.SLOTS_PER_DAY
         if days_of_history < self.MIN_DAYS_OF_HISTORY:
+            if pending:
+                return self.profile
             logger.warning(f"EV '{self.name}' plugged in forecasting has only {days_of_history:.1f} days of history for '{entity_id}' (needs {self.MIN_DAYS_OF_HISTORY}). Using the current plugged in state only.")
             self.profile = None
             return None
@@ -68,8 +77,8 @@ class PlugInForecast:
         any_day_fraction = np.divide(plugged_sum.sum(axis=0), sample_count.sum(axis=0), out=np.zeros(self.SLOTS_PER_DAY), where=sample_count.sum(axis=0) > 0)
         profile = np.divide(plugged_sum, sample_count, out=np.tile(any_day_fraction, (7, 1)), where=sample_count > 0)
 
-        if days_of_history < self.weeks * 7 - 1:
-            logger.info(f"EV '{self.name}' plugged in forecast built from {days_of_history:.1f} days of history ({self.weeks} weeks requested). Home Assistant may not keep history for that long (see the recorder's purge_keep_days).")
+        if days_of_history < self.weeks * 7 - 1 and not pending:
+            logger.info(f"EV '{self.name}' plugged in forecast built from {days_of_history:.1f} days of history ({self.weeks} weeks requested). MPC Energy saves the history, so this fills up over time.")
         logger.debug(f"EV '{self.name}' plugged in forecast updated from {days_of_history:.1f} days of history. Plugged in {profile.mean() * 100:.0f}% of the time on average.")
 
         self.profile = profile

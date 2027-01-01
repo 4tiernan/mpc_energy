@@ -28,7 +28,7 @@ Set up the [MQTT integration](https://www.home-assistant.io/integrations/mqtt) a
 Install Solcast from the Marketplace and follow the [Solcast integration instructions](https://github.com/BJReplay/ha-solcast-solar?tab=readme-ov-file#solcast-requirements), then enable the **Forecast Day 3, 4, 5, 6 and 7** entities. MPC Energy won't start without them.
 
 ### Recorder history (recommended)
-Forecasts learn from up to 28 days of history, but Home Assistant only keeps 10 by default. Add this to `configuration.yaml` and restart Home Assistant:
+Forecasts learn from up to 28 days of history, but Home Assistant only keeps 10 by default. MPC Energy [saves its own copy](HOW_IT_WORKS.md#saved-history), which builds up over time. Keeping more in Home Assistant gives you a backup, in case MPC Energy is reinstalled or off for a long time. To do that, add this to `configuration.yaml` and restart Home Assistant:
 ```yaml
 recorder:
   purge_keep_days: 28
@@ -89,7 +89,7 @@ Save each page, then click **Restart Now** at the end.
 > **Upgrading from 0.7 or earlier?** Click **Sync from HA Options** on the General page to copy your old settings across.
 
 ## 5️⃣ Check It, Then Turn It On
-1. Watch the app's log. The first start can take a few minutes while history is loaded.
+1. Watch the app's log. The first start can take a few minutes while recent history is loaded. Older history is then read in the background, so the first plans use less of it.
 2. Open the dashboard and check the plan looks right for your system. If not, recheck your entities and units.
 3. In Home Assistant, go to **Settings → Devices & Services → MQTT** and open the **MPC Energy Manager Device**.
 4. Turn on the **[Automatic Control](DESCRIPTION.md#automatic-control)** switch. It's off after a new install, and **MPC Energy won't control your battery until it's on**.

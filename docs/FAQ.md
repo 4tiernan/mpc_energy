@@ -67,7 +67,17 @@ Enable them in the Solcast integration. MPC Energy checks again every minute and
 ---
 
 ### `Home Assistant's recorder only keeps ... days of history`
-Forecasts still work, but are better with more. See [Recorder history](ONBOARDING.md#recorder-history-recommended).
+You don't have to change anything. MPC Energy saves its own copy, so the history builds up to 28 days over time. Keeping more in Home Assistant is a backup. See [Recorder history](ONBOARDING.md#recorder-history-recommended).
+
+---
+
+### `Couldn't use the saved entity history`
+MPC Energy can't read or write its [saved history](HOW_IT_WORKS.md#saved-history), so it's reading from Home Assistant instead. It still works, but starts more slowly. Check Home Assistant has free disk space. It tries again every 10 minutes. If the file was damaged, it's rebuilt automatically.
+
+---
+
+### `Couldn't read some history from Home Assistant in the background`
+Forecasts use the history they have, and the rest is tried again every 5 minutes. Check Home Assistant is running and not overloaded if it keeps happening.
 
 ---
 
@@ -106,7 +116,7 @@ The import price is raised to 10 c/kWh above the export price for those times, a
 |---|---|
 | **Nothing is being controlled** | Turn on **Automatic Control**, and check **Energy Controller** is set to `MPC`. |
 | **Restart button does nothing** | Some errors, such as a rejected Amber API key, stop the app from responding. Restart it from its page in Home Assistant. |
-| **"Waiting for MQTT data"** | Check the log for errors. The first plan can take a few minutes. |
+| **"Waiting for MQTT data"** | Check the log for errors. The first plan can take a few minutes, mostly on the first start after installing or updating to 2.1.0. |
 | **MQTT login error, or entities missing** | Check the MQTT login on the General page, and that the Mosquitto broker is running. |
 | **"Required entities are missing or unavailable"** | The log lists each one. Check it's enabled, and that your inverter is online. |
 | **Plot values look wrong** | Check **Power Sensor Units** and the sign conventions on the Plant page. |

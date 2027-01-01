@@ -100,6 +100,13 @@ class EVLoad(OptionalLoad):
         forecast_days = self.plug_forecast_weeks * 7 if self.plug_forecast_enabled else 0
         return max(self.LEVEL_DELTA_MIN_HISTORY_DAYS, forecast_days)
 
+    def history_entities(self) -> dict[str, int]:
+        entities = super().history_entities()
+        plugged_in_entity_id = self.charger.plugged_in_history_entity_id() if self.plug_forecast_enabled and self.charger else ""
+        if plugged_in_entity_id:
+            entities[plugged_in_entity_id] = max(self.plug_forecast_weeks * 7, entities.get(plugged_in_entity_id, 0))
+        return entities
+
     def set_charger(self, charger: EVCharger):
         """Sets the specific EVCharger object and updates power limits."""
         self.charger: EVCharger = charger

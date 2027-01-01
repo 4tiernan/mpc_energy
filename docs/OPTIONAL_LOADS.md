@@ -83,7 +83,7 @@ Use the `<EV name> Charge Override` select to take over for a while. It needs **
 Learns when your EV is usually plugged in on each day of the week. The plan then charges it enough before it leaves to stay above Min SOC while it's away.
 
 - The EV counts as plugged in at times when it was in at least half of past weeks. Its real state always applies now.
-- Needs a plugged in entity with at least 7 days of history. Choose 2, 4, 6 or 8 weeks, and set the [recorder](ONBOARDING.md#recorder-history-recommended) to keep that much.
+- Needs a plugged in entity with at least 7 days of history. Choose 2, 4, 6 or 8 weeks. If Home Assistant keeps less than that, it builds up over time in MPC Energy's [saved history](HOW_IT_WORKS.md#saved-history).
 - When off, the plan assumes the EV stays as it is now, plugged in or not.
 
 EV energy use is also forecast for each day of the week, from the last 28 days of SOC history.

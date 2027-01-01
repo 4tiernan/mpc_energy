@@ -15,6 +15,7 @@ import const
 from exceptions import MPCEnergyError, HAAPIError
 import loads.optional_loads
 import config_manager
+import entity_history
 import recorder_check
 import unit_check
 import json
@@ -67,6 +68,7 @@ plant = None
 mpc = None
 decision_explainer = None
 billing_recorder = None
+history_backfill = None
 
 app_start_timestamp = time.time()
 def start_timer() -> float:
@@ -346,6 +348,15 @@ def check_entity_units() -> None:
         entities += unit_check.load_entities(row)
     unit_check.log_unit_problems(entities)
 
+def start_in_self_consumption(plant) -> None:
+    """
+    Put the plant in self consumption until the first plan is ready, if Automatic Control is on. Otherwise the inverter would stay in its
+    last mode, which could be importing or exporting. Only done once, so it can be called again in case the switch's state arrived late.
+    """
+    if ha_mqtt.automatic_control_switch.state == True and plant.working_mode is None:
+        plant.self_consumption()
+        logger.info("Put the system into self consumption until the first plan is ready.")
+
 entity_units_checked = False
 while(started == False):
     try:
@@ -367,6 +378,8 @@ while(started == False):
             base_url=const.HA_API_URL,
             token=const.HA_TOKEN,
         )
+
+        ha.history_store = entity_history.shared_store(can_replace=True)
 
         check_solcast_day_entities(ha)
         recorder_check.check_recorder_history(ha, required_days=const.LOAD_FORECAST_HISTORY_DAYS)
@@ -418,8 +431,14 @@ while(started == False):
         
         plant = GetPlant(ha, opt_loads)
 
-        if(ha_mqtt.automatic_control_switch.state == True):
-            plant.self_consumption() # Start in self consumption mode for safety until the main loop runs to set the correct mode based on the selected controller
+        start_in_self_consumption(plant) # Before loading any history, as that can take minutes
+
+        # Older history is read in the background, so it doesn't hold up the first plan
+        history_backfill = entity_history.HistoryBackfill(ha.history_store, connect=lambda: HomeAssistantAPI(base_url=const.HA_API_URL, token=const.HA_TOKEN))
+        history_backfill.set_entities(plant.history_entities())
+        ha.history_backfill = history_backfill
+        plant.update_data()
+        start_in_self_consumption(plant)
 
         control_mode_override_manager = ControlModeOverrideManager(ha_mqtt=ha_mqtt, plant=plant)
 
@@ -438,6 +457,7 @@ while(started == False):
 
         decision_explainer = DecisionExplainer(mpc, ha_mqtt, control_mode_override_manager)
         billing_recorder = BillingRecorder(ha, plant.plant_daily_import_kwh_entity_id, plant.plant_daily_export_kwh_entity_id)
+        history_backfill.start() # Last, so it isn't started again if startup is retried
 
         started = True
     except Exception as e:

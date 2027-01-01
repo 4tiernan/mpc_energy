@@ -14,6 +14,7 @@ from ha_api import HomeAssistantAPI
 from loads.optional_loads import OptionalLoad
 import data_helpers
 import const
+import entity_history
 from plants.load_history import LoadHistory, LoadProfiles, build_load_profiles
 
 
@@ -37,6 +38,7 @@ class BasePlant(ABC):
         self.load_avg_days = const.LOAD_FORECAST_HISTORY_DAYS
 
         self.last_load_data_retrival_timestamp = 0
+        self.load_data_backfill_version = 0
         self.avg_load_day = None
         self.load_profiles: LoadProfiles | None = None # Average load by time of day and day of the week, None if using the configured default
         self._load_history: LoadHistory | None = None
@@ -55,9 +57,28 @@ class BasePlant(ABC):
         pass
 
     @abstractmethod
-    def update_data(self):
-        """Update all plant-specific data from Home Assistant."""
+    def update_state(self):
+        """Update the plant's current state from Home Assistant. This runs before the plant is first controlled, so it must not load history."""
         pass
+
+    def update_data(self) -> None:
+        """Update the plant's state, and everything worked out from its history."""
+        self.update_state()
+        self.avg_daily_load = sum(bin.avg_state*(self.time_step_minutes/60) for bin in self.get_load_avg(days_ago=self.load_avg_days))
+        self.calculate_today_profit_cost()
+
+    def history_entities(self) -> dict[str, int]:
+        """Entities whose history is used, and the days of it that are needed. They're kept in MPC Energy's own database."""
+        entities = {getattr(self, name, None): 1 for name in (
+            "battery_soc_entity_id", "battery_power_entity_id", "inverter_power_entity_id", "solar_power_entity_id", "grid_power_entity_id",
+            "plant_daily_import_kwh_entity_id", "plant_daily_export_kwh_entity_id")}
+        entities |= {f"sensor.mpc_energy_manager_device_{name}": 1 for name in ("feed_in_price", "general_price", "working_mode")}
+        for entity_id in [self.load_power_entity_id] + [load.power_entity_id for load in self.optional_loads if load.debias_load]:
+            entities[entity_id] = self.load_avg_days
+        for load in self.optional_loads:
+            for entity_id, days in load.history_entities().items():
+                entities[entity_id] = max(days, entities.get(entity_id, 0))
+        return {entity_id: days for entity_id, days in entities.items() if entity_id}
 
     @abstractmethod
     def historical_data(self):
@@ -371,7 +392,9 @@ class BasePlant(ABC):
     def get_load_avg(self, days_ago, hours_update_interval=24) -> list[data_helpers.BinnedStateClass]:
         """Return the average load profile for a day based on the load history. Uses cached value if the last retrieval was within the update interval."""
 
-        if(time.time() - self.last_load_data_retrival_timestamp > hours_update_interval*60*60 or self.avg_load_day == None):
+        if(time.time() - self.last_load_data_retrival_timestamp > hours_update_interval*60*60 or self.avg_load_day == None
+           or entity_history.backfill_version(self.ha) != self.load_data_backfill_version): # More history has been read in the background
+            self.load_data_backfill_version = entity_history.backfill_version(self.ha)
             self.avg_load_day = self.update_load_avg(days_ago)
             self.last_load_data_retrival_timestamp = time.time()
         return self.avg_load_day

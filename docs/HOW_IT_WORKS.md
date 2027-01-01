@@ -26,6 +26,11 @@ In between, it checks your system and updates sensors about every 10 seconds. It
 
 The plan adds **20%** to the household load, so you don't run out overnight. For the current step, it uses measured load, and the average of measured and forecast solar.
 
+### Saved history
+MPC Energy saves the history its forecasts use in its own database, in 5 minute steps, and keeps it for 9 weeks. It only asks Home Assistant for what's missing, so restarts are quick and forecasts can use more history than Home Assistant keeps.
+
+On the **first start** there's nothing saved yet. It waits for the last 3 days of household load and the last day of EV and hot water history, then starts planning. Older history is read in the background, and the forecasts improve as it arrives.
+
 ### Prices
 
 | Retailer | Near term | Later |
@@ -68,10 +73,12 @@ It stays within your power limits, never plans to go below the backup SOC (state
 
 | Problem | Response |
 |---|---|
+| MPC Energy is starting | Switches to Self Consumption until the first plan is ready, if Automatic Control is on |
 | An error occurs | Switches to Self Consumption if Automatic Control is on, then tries again after 30 seconds |
 | Amber's price isn't confirmed | Checks again every 5 seconds, and switches to Self Consumption after 10 minutes if Automatic Control is on |
 | An optional load is unavailable | It's left out of the plan and the dashboard tells you |
 | The plan can't be solved | Tries again without optional loads |
 | Home Assistant is unreachable | Tries again every 30 seconds |
+| The saved history can't be used | Reads it from Home Assistant instead, which is slower |
 
 If the app itself stops, the inverter stays in its last mode. The [offline monitor blueprint](https://github.com/4tiernan/mpc_energy/blob/main/yaml_examples/alive_time_monitor_blueprint.yaml) can handle this for Sigenergy.

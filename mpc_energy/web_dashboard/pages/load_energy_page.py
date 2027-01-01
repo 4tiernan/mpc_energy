@@ -6,6 +6,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import const
+import entity_history
 from ha_api import HomeAssistantAPI
 from loads.optional_loads import load_optional_load_instances
 from plants.load_history import DAY_NAMES, DayLoad, LoadHistory, build_load_profiles
@@ -20,8 +21,8 @@ docs_link("dashboard/#load-energy", "Load Energy documentation")
 
 LEGEND = dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
 
-# Keep the load history between reruns so only new days are fetched. The load entity and units come straight from the
-# plant config: creating a plant would run its startup update, which fetches the load history itself.
+# Keep the load history between reruns so only new days are read. The load entity and units come straight from the
+# plant config: creating a plant would check and read all of its entities.
 if "load_energy_history" not in st.session_state:
     plant_config = load_plant_config()
     if not plant_config.get("load_power_entity_id"):
@@ -29,6 +30,7 @@ if "load_energy_history" not in st.session_state:
         st.stop()
     with st.spinner("Connecting to Home Assistant..."):
         ha = HomeAssistantAPI(base_url=const.HA_API_URL, token=const.HA_TOKEN)
+        ha.history_store = entity_history.shared_store()
         opt_loads = load_optional_load_instances(ha, ha.local_tz, None)
     st.session_state.load_energy_history = LoadHistory(
         ha=ha,
@@ -44,7 +46,7 @@ local_tz = st.session_state.load_energy_tz
 c_days, c_refresh = st.columns([3, 1])
 days_to_show = c_days.slider(
     "Days of history", 7, 56, const.LOAD_FORECAST_HISTORY_DAYS,
-    help=f"The MPC uses {const.LOAD_FORECAST_HISTORY_DAYS} days. Home Assistant keeps 10 days of history by default, so older days may be missing.",
+    help=f"The MPC uses {const.LOAD_FORECAST_HISTORY_DAYS} days. Older days may be missing until MPC Energy has been running for that long.",
 )
 if c_refresh.button("Refresh History Data", width="stretch"):
     history._days.clear()

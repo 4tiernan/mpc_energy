@@ -10,12 +10,13 @@ from ha_api import HomeAssistantAPI
 from loads.optional_loads import load_optional_load_instances
 from plants.load_history import DAY_NAMES, DayLoad, LoadHistory, build_load_profiles
 from plants.plant_manager import load_plant_config
-from web_dashboard.common import render_sidebar
+from web_dashboard.common import docs_link, render_sidebar
 
 st.set_page_config(page_title="Load Energy", layout="wide", initial_sidebar_state="collapsed")
 render_sidebar()
 
 st.title("📈 Load Energy")
+docs_link("dashboard/#load-energy", "Load Energy documentation")
 
 LEGEND = dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
 

@@ -158,3 +158,13 @@ def test_effective_price_falls_back_when_extra_load_is_infeasible(mpc):
 
     assert mpc.calculate_effective_price(output) == mpc.estimate_effective_price(output)
     np.testing.assert_array_equal(mpc.load_forecast_param.value, load_before)
+
+
+@pytest.mark.parametrize("grid_net, kwh", [
+    ([0.0] * 3 + [6.0] * 12 + [-6.0] * 12, 6.0),
+    ([0.0] * 3 + [-6.0] * 12 + [6.0] * 12, -6.0),
+    ([1.0, 0.0] + [-6.0] * 6, -3.0), # Less than 0.5 kWh is ignored
+    ([-5.0, 0.0], 0.0),
+])
+def test_next_grid_interaction_is_positive_for_import_and_negative_for_export(mpc_module, grid_net, kwh):
+    assert make_mpc(mpc_module).calculate_next_grid_interaction_kwh(grid_net) == pytest.approx(kwh)

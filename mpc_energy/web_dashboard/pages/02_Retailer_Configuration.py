@@ -1,14 +1,16 @@
 import streamlit as st
 import config_manager
+import unit_check
 import json
 import os
 from datetime import datetime
-from web_dashboard.common import render_sidebar
+from web_dashboard.common import docs_link, render_sidebar, report_unit_problems
 
 st.set_page_config(page_title="Retailer Configuration", layout="wide", initial_sidebar_state="collapsed")
 render_sidebar()
 
 st.title("⚡ Retailer Configuration")
+docs_link("configuration/#retailer", "Retailer settings documentation")
 
 config = config_manager.load_config()
 
@@ -164,6 +166,7 @@ if st.button("Save Retailer Configuration"):
     else:
         config_manager.save_local_config(new_config)
         st.success("Configuration saved. Changes will take effect after restarting the add-on; you can continue configuring other pages and restart when ready.")
+        report_unit_problems(unit_check.retailer_entities(new_config))
         st.session_state["retailer_saved"] = True
 
 if st.session_state.get("retailer_saved"):

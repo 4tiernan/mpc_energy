@@ -1,3 +1,28 @@
+## 2.0.0
+* <font color="red">**Breaking (For existing automations):**</font> `Next Grid Interaction` is now positive for import and negative for export. <font color="red">Check any automations that use it.</font>
+* Split the EV current limit and three phase setting into separate charger and car settings. Existing loads are converted automatically, with both set to the old value. Check them on the Optional Loads page.
+* Guest EVs are now limited by the charger's settings rather than your car's.
+* Generic Binary EV chargers now support three phase.
+* Single phase guest EVs are now detected automatically on three phase SigEnergy chargers, so they're planned at their real charge rate.
+* Fixed the battery being switched to Self Consumption when Amber prices weren't confirmed for 10 minutes, even with Automatic Control off.
+* Fixed the `Remaining API Calls` sensor always showing 0 for Amber.
+* Fixed Timed loads and Generic Binary EV chargers being switched while Automatic Control is off.
+* Generic Binary EV chargers can now be controlled manually while in Charging Disabled mode.
+* Timed loads now work out how long they've run from their switch, so a power entity is no longer needed.
+* Fixed the System Log Level in the Web UI having no effect.
+* Added the Debias Load setting to hot water loads.
+* Added a W / kW unit setting for the power entity of EV and Timed loads. Existing loads stay on kW, <font color="red">so check yours if the entity is in W</font>.
+* Entities are now checked for the expected unit when you save settings and on startup, with an error if one is wrong or can't be found.
+* Recent warnings and errors are now shown as banners on the dashboard.
+* Added a Decision Explainer page, which explains why the plan is doing something (or did in the last 24 hours) by comparing it with the alternative. Open it with `Why is it doing this?` on the dashboard.
+* Fixed debiased optional loads being taken out of the current house load for 10 to 15 minutes after they turned off, which could make it negative.
+* The warning for a negative house load now says which optional loads caused it.
+* Added links to the [online docs](https://4tiernan.github.io/mpc_energy/) to each page of the Web UI.
+* Fixed the offline monitor blueprint not notifying the selected phone. It now also works after a Home Assistant restart and lets you choose the entities. <font color="red">Re-import the blueprint to get the fix.</font>
+* Updated the example dashboard with the newer sensors.
+* Fixed entities going back to old values after a Home Assistant restart and staying there until they next changed.
+* If the Solcast day 5, 6 or 7 entities can't be read on startup, you now get a Home Assistant notification, and the battery is put into Self Consumption if Automatic Control is on. They're checked again every minute, so MPC Energy starts by itself once they're available.
+
 ## 1.0.0
 * <font color="red">**Breaking:**</font> Increased the MPC forecast horizon from 72 hours to 7 days. Enable the Solcast `Forecast Day 5`, `Forecast Day 6` and `Forecast Day 7` entities in Home Assistant before updating; MPC Energy won't start without them. They're filled in on the Solar Forecast Configuration page automatically once found.
 * Household load forecast now learns each day of the week separately, from up to 4 weeks of history (previously the last 3 days averaged). Home Assistant keeps 10 days of history by default; <font color="red">increase the recorder's `purge_keep_days` to 28 or more for the best forecast</font>.

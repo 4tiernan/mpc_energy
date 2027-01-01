@@ -6,13 +6,14 @@ import numpy as np
 from loads.optional_loads import load_optional_load_instances
 from ha_api import HomeAssistantAPI
 import const
-from web_dashboard.common import render_sidebar
+from web_dashboard.common import docs_link, render_sidebar
 from loads.EV_plug_forecast import PlugInForecast
 
 st.set_page_config(page_title="Opt Load Energy", layout="wide", initial_sidebar_state="collapsed")
 render_sidebar()
 
 st.title("🔌 Optional Load Energy")
+docs_link("dashboard/#opt-load-energy", "Optional Load Energy documentation")
 st.caption("Daily energy used by each optional load (EV driving or hot water losses) and its day of the week averages, the loss profiles the MPC forecasts with, and EV plugged in forecasts.")
 
 if "ha" not in st.session_state:

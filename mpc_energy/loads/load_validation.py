@@ -74,14 +74,16 @@ def validate_load(row: dict[str, Any]) -> list[str]:
         number("nominal_ac_voltage", "Nominal AC Voltage")
         charger_model = row.get("charger_model")
         if charger_model == "Generic Binary":
-            number("max_charge_current", "Rated Current")
+            number("charger_max_current", "Charger Rated Current")
+            number("car_max_current", "Car Max Current")
             entity("charge_enable_entity_id", "Switch Entity ID")
             entity("plugged_in_entity_id", "EV Plugged In Entity ID", required=False)
         else:
             current_min = number("min_charge_current", "Min Charge Current", positive=False)
-            current_max = number("max_charge_current", "Max Charge Current")
-            if current_min is not None and current_max is not None and current_max < current_min:
-                problems.append("Max Charge Current can't be lower than Min Charge Current.")
+            for key, label in (("charger_max_current", "Charger Max Current"), ("car_max_current", "Car Max Current")):
+                current_max = number(key, label)
+                if current_min is not None and current_max is not None and current_max < current_min:
+                    problems.append(f"{label} can't be lower than Min Charge Current.")
             entity("charge_current_entity_id", "Charge Current Entity ID")
             if charger_model == "SigEnergy AC Charger":
                 entity("plugged_in_entity_id", "Charger State Entity ID")

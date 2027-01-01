@@ -1,5 +1,8 @@
 
-from mpc_logger import logger
+from mpc_logger import NO_BANNER, logger
+from recent_issues import RecentIssuesHandler
+
+logger.addHandler(RecentIssuesHandler()) # Added first, so problems during startup are shown on the dashboard too
 
 logger.info("------------------------  Starting MPC Energy App  ------------------------")
 
@@ -13,6 +16,7 @@ from exceptions import MPCEnergyError, HAAPIError
 import loads.optional_loads
 import config_manager
 import recorder_check
+import unit_check
 import json
 import os
 from plants.plant_manager import load_plant_config
@@ -61,6 +65,7 @@ ha = None
 ha_mqtt = None
 plant = None
 mpc = None
+decision_explainer = None
 
 app_start_timestamp = time.time()
 def start_timer() -> float:
@@ -202,18 +207,59 @@ def FailSafe(e: Exception) -> None:
         except Exception as failsafe_error:
             logger.error(f"Failed to put system into safe mode after detecting an error: {failsafe_error}")   
 
-    logger.warning("Trying again after 30 seconds")
+    logger.warning("Trying again after 30 seconds", extra=NO_BANNER)
     for _ in range(30):
         handle_restart()
         time.sleep(1)    
         
 
-def check_solcast_day_entities(ha) -> None:
-    """Check the Solcast day 5-7 entities can be read, and stop if they can't.
+SOLCAST_NOTIFICATION_ID = "mpc_energy_solcast_days"
+
+def wait_in_self_consumption(ha, ready) -> None:
+    """Hold the plant in self consumption until ready() returns True, for when startup can't continue yet.
+
+    ready is checked every minute. If it raises, that counts as not ready.
+
+    Only controls the plant while Automatic Control is on. That's checked repeatedly, as its state arrives over MQTT
+    shortly after startup, and failures are retried in case the plant is temporarily unavailable.
+    """
+    safe_plant = None
+    in_self_consumption = False
+    last_error = None
+    next_attempt_timestamp = 0
+    next_ready_check_timestamp = time.time() + 60
+    while True:
+        handle_restart()
+        if time.time() >= next_ready_check_timestamp:
+            try:
+                if ready():
+                    return
+            except Exception as e:
+                logger.debug(f"Couldn't check whether startup can continue: {e}")
+            next_ready_check_timestamp = time.time() + 60
+        if not ha_mqtt.automatic_control_switch.state:
+            in_self_consumption = False # Set it again if Automatic Control is turned back on
+        elif not in_self_consumption and time.time() >= next_attempt_timestamp:
+            try:
+                if safe_plant is None:
+                    safe_plant = GetPlant(ha, [])
+                safe_plant.self_consumption()
+                in_self_consumption = True
+                last_error = None
+                logger.warning("Put the system into self consumption, as MPC Energy can't start yet.")
+            except Exception as e:
+                next_attempt_timestamp = time.time() + 30
+                if str(e) != last_error: # Don't repeat the same error every 30 seconds
+                    last_error = str(e)
+                    logger.error(f"Failed to put the system into self consumption, retrying every 30 seconds: {e}")
+        time.sleep(1)
+
+def find_solcast_day_problems(ha) -> list[str]:
+    """Check the Solcast day 5-7 entities can be read, and return a description of each one that can't.
 
     An entity entered on the Solar Forecast Configuration page is checked as is. An empty one is worked out from the
     day 4 entity by changing the day number, checked, and only saved to the config (so it shows on the page) once it
-    passes. The 7 day MPC horizon needs all three. If Home Assistant can't be reached, raise so startup retries instead.
+    passes. If Home Assistant can't be reached, raise instead.
     """
     day_4 = config_manager.solcast_forecast_day_4_entity_id
     problems = []
@@ -246,21 +292,60 @@ def check_solcast_day_entities(ha) -> None:
             setattr(config_manager, key, entity_id)
         logger.info(f"Found and saved the Solcast forecast entities: {', '.join(tested_good.values())}")
 
-    if not problems:
-        return
+    return problems
 
+def check_solcast_day_entities(ha) -> None:
+    """Make sure the Solcast day 5-7 entities can be read, as the 7 day MPC horizon needs all three.
+
+    If they can't, notify and wait in self consumption until they can.
+    """
+    problems = find_solcast_day_problems(ha)
+    if problems:
+        report_solcast_day_problems(ha, problems)
+        wait_in_self_consumption(ha, ready=lambda: not find_solcast_day_problems(ha))
+        logger.info("The Solcast forecast entities can be read now, continuing startup.")
+
+    try:
+        ha.call_service("persistent_notification", "dismiss", {"notification_id": SOLCAST_NOTIFICATION_ID})
+    except Exception as e:
+        logger.debug(f"Couldn't dismiss the Solcast notification. Error: {e}")
+
+def report_solcast_day_problems(ha, problems: list[str]) -> None:
+    """Log the Solcast day entities that couldn't be read and how to fix them, and notify in Home Assistant."""
+    day_4 = config_manager.solcast_forecast_day_4_entity_id
     logger.error(
         "MPC Energy plans 7 days ahead and needs the Solcast Forecast Day 5, 6 and 7 entities, but couldn't read them:\n  - "
         + "\n  - ".join(problems)
         + "\nTo fix this: in Home Assistant go to Settings > Devices & Services > Solcast PV Forecast, open the entities list, "
-        "enable 'Forecast Day 5', 'Forecast Day 6' and 'Forecast Day 7' (they're disabled by default) and wait a minute for them to update. "
-        "Then on the 'Solar Forecast Configuration' page either enter the Day 5, 6 and 7 entities, or leave them empty to have them "
-        f"worked out from your Day 4 entity ('{day_4}'), and restart MPC Energy."
+        "enable 'Forecast Day 5', 'Forecast Day 6' and 'Forecast Day 7' (they're disabled by default). "
+        "On the 'Solar Forecast Configuration' page either enter the Day 5, 6 and 7 entities, or leave them empty to have them "
+        f"worked out from your Day 4 entity ('{day_4}'). They're checked again every minute, and MPC Energy starts once they can be read."
     )
-    while True:
-        handle_restart()
-        time.sleep(1)
+    try:
+        ha.create_persistent_notification(
+            title="MPC Energy: Solcast Forecast Days Missing",
+            message=(
+                "MPC Energy can't start because it couldn't read these Solcast forecast entities:\n\n- "
+                + "\n- ".join(problems)
+                + "\n\nUntil this is fixed, your battery won't be optimised. If Automatic Control is on, it's put into self consumption.\n\n"
+                "To fix this, go to **Settings > Devices & Services > Solcast PV Forecast** and enable **Forecast Day 5**, "
+                "**Forecast Day 6** and **Forecast Day 7**. MPC Energy checks again every minute and starts once it can read them. "
+                "If they're already enabled, check the entities on the Solar Forecast Configuration page."
+            ),
+            notification_id=SOLCAST_NOTIFICATION_ID,
+        )
+    except Exception as e:
+        logger.error(f"Failed to create the Home Assistant notification for the missing Solcast entities: {e}")
 
+def check_entity_units() -> None:
+    """Log an error for each configured entity that isn't in the unit its setting expects."""
+    options = config_manager.load_config()
+    entities = unit_check.plant_entities(load_plant_config()) + unit_check.solar_entities(options) + unit_check.retailer_entities(options)
+    for row in loads.optional_loads.load_optional_loads():
+        entities += unit_check.load_entities(row)
+    unit_check.log_unit_problems(entities)
+
+entity_units_checked = False
 while(started == False):
     try:
         from MPC import MPC
@@ -272,6 +357,7 @@ while(started == False):
         from plants.plant_manager import GetPlant
         from control_mode_override import ControlModeOverrideManager
         from loads.EV_load import EVLoad
+        from decision_explainer.service import DecisionExplainer
 
         from External_Interfaces.flow_power import FlowPowerInterface
 
@@ -282,6 +368,10 @@ while(started == False):
 
         check_solcast_day_entities(ha)
         recorder_check.check_recorder_history(ha, required_days=const.LOAD_FORECAST_HISTORY_DAYS)
+
+        if not entity_units_checked: # Only once, as startup is retried after an error
+            check_entity_units()
+            entity_units_checked = True
 
         opt_loads = loads.optional_loads.load_optional_load_instances(ha, ha.local_tz, ha_mqtt)
 
@@ -344,6 +434,8 @@ while(started == False):
         for opt_load in opt_loads:
             opt_load.prepare_forecast()
 
+        decision_explainer = DecisionExplainer(mpc, ha_mqtt, control_mode_override_manager)
+
         started = True
     except Exception as e:
         FailSafe(e)
@@ -366,7 +458,7 @@ def set_sensor_if_changed(sensor: object, value: object) -> None:
     """Set a sensor state only when a new value differs from the last cached value."""
     cache_key = id(sensor)
     if sensor_state_cache.get(cache_key) != value:
-        sensor.set_state(value)
+        sensor.set_state(value, force_update=True) # The MQTT library skips unchanged states itself, which would stop them being republished after HA restarts
         sensor_state_cache[cache_key] = value
 
 def set_attributes_if_changed(sensor: object, attributes: dict) -> None:
@@ -423,6 +515,9 @@ def update_sensors(price_data: object) -> None:
     set_sensor_if_changed(ha_mqtt.system_state_sensor, opperating_mode + f" {round(abs(plant.grid_power),1)}{grid_status}@{price} c/kWh ${round(plant.daily_net_profit,2)} profit")
     set_sensor_if_changed(ha_mqtt.effective_price_sensor, round(mpc.current_effective_price*100)) 
     set_sensor_if_changed(ha_mqtt.avg_daily_load_sensor, round(plant.avg_daily_load,2))
+
+    if(config_manager.energy_retailer == "amber" and amber.rate_limit_remaining is not None):
+        set_sensor_if_changed(ha_mqtt.amber_api_calls_remaining_sensor, amber.rate_limit_remaining)
 
     curtailment_resp = plant.system_curtailing()
     set_sensor_if_changed(ha_mqtt.curtailment_status_sensor, int(curtailment_resp['curtailing']))
@@ -494,7 +589,7 @@ def run_controller(price_update: bool = False) -> None:
     
     if(last_control_mode == "Manual Override" and ha_mqtt.automatic_control_switch.state == True):
         if(ha_mqtt.automatic_control_switch.state == True):
-            logger.warning(f"Manual override finished. Returning control to {selected_controller}.")
+            logger.warning(f"Manual override finished. Returning control to {selected_controller}.", extra=NO_BANNER)
 
             if(selected_controller == "MPC"):
                 mpc.run(price_data)
@@ -507,7 +602,7 @@ def run_controller(price_update: bool = False) -> None:
             last_control_mode = selected_controller
 
         else: # If automatic control is off, turn back to safe mode
-            logger.warning(f"Manual override finished. Returning control to Safe Mode.")
+            logger.warning(f"Manual override finished. Returning control to Safe Mode.", extra=NO_BANNER)
             plant.self_consumption()
 
 
@@ -515,7 +610,7 @@ def run_controller(price_update: bool = False) -> None:
         if(automatic_control == False):
             automatic_control = True
             last_control_mode = "" # Reset flag so the approprate controller takes over
-            logger.warning(f"Automatic Control turned on.")
+            logger.warning(f"Automatic Control turned on.", extra=NO_BANNER)
 
         if(selected_controller == "MPC"):
             if(last_control_mode != selected_controller or price_update == True):
@@ -528,7 +623,7 @@ def run_controller(price_update: bool = False) -> None:
             plant.self_consumption()
 
         if(last_control_mode != selected_controller and last_control_mode != "" and automatic_control == True):
-            logger.warning(f"Controller changed from {last_control_mode} to {selected_controller}")
+            logger.warning(f"Controller changed from {last_control_mode} to {selected_controller}", extra=NO_BANNER)
             
         last_control_mode = selected_controller # Reset the controller tracker
  
@@ -538,7 +633,7 @@ def run_controller(price_update: bool = False) -> None:
     else: # Automatic Control Turned off
         if(automatic_control == True):
             automatic_control = False
-            logger.warning(f"Automatic Control turned off.")
+            logger.warning(f"Automatic Control turned off.", extra=NO_BANNER)
 
     if(price_update and (selected_controller != "MPC" or automatic_control == False)):
         mpc.run_optimisation(price_data) # Run the MPC optimisation each time the price updates to keep the plot updated if the mpc.ran() function wasn't called
@@ -594,7 +689,8 @@ def main_loop_code() -> None:
             partial_update = True # Make the next update a partial one
             logger.info(f"Prices are estimated, running partial update without price update. Will update prices in {seconds_till_next_update} seconds.")
 
-            if(time.time() - last_real_price_timestamp > 600): # If it's been more than 10 minutes since we've received a real price update, trigger safe mode
+            # If it's been more than 10 minutes since we've received a real price update, trigger safe mode. Never control the plant while automatic control is off
+            if(time.time() - last_real_price_timestamp > 600 and ha_mqtt.automatic_control_switch.state == True):
                 logger.warning("Putting system in safe mode due to lack of real price updates.")
                 plant.self_consumption() # Put the system into safe mode
                 
@@ -635,7 +731,7 @@ def main_loop_code() -> None:
                     pass
     
     if(ha.ha_api_went_down()): # If the API went offline, clear the sensor cache to force a publish of all MQTT sensor data
-        logger.warning("Detected Home Assistant API recovery. Clearing MQTT sensor cache to republish states.")
+        logger.warning("Detected Home Assistant API recovery. Clearing MQTT sensor cache to republish states.", extra=NO_BANNER)
         sensor_state_cache.clear()
         
     update_sensors(price_data)
@@ -660,6 +756,8 @@ while True:
                 streamlit_proc = start_streamlit_dashboard()
 
             main_loop_code()
+        elif(seconds_till_price_update > 30): # Answer any questions from the dashboard while there's time to spare
+            decision_explainer.run_pending()
         
         if(time.time() - int(last_alive_time_timestamp) >= 1):
             last_alive_time_timestamp = time.time()

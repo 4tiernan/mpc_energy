@@ -1,5 +1,5 @@
 import time
-from mpc_logger import logger
+from mpc_logger import NO_BANNER, logger
 
 
 class EVChargeOverride:
@@ -47,7 +47,7 @@ class EVChargeOverride:
         self.mode_selector.set_state(self.DISABLED, publish_command=True)
 
     def _end(self, reason: str) -> None:
-        logger.warning(f"EV charge override for '{self.load_name}' ended: {reason}")
+        logger.warning(f"EV charge override for '{self.load_name}' ended: {reason}", extra=NO_BANNER)
         self.reset()
         self.changed = True
 
@@ -91,13 +91,13 @@ class EVChargeOverride:
             self.expiry_timestamp = expiry_timestamp
             self.seen_plugged_in = False
             self.changed = True
-            logger.warning(f"EV charge override for '{self.load_name}' started: {requested_mode} {duration_text}.")
+            logger.warning(f"EV charge override for '{self.load_name}' started: {requested_mode} {duration_text}.", extra=NO_BANNER)
 
         elif self.duration_selection != duration_selection:
             self.duration_selection = duration_selection
             self.expiry_timestamp = expiry_timestamp
             self.changed = True
-            logger.warning(f"EV charge override for '{self.load_name}' updated: {requested_mode} now running {duration_text}.")
+            logger.warning(f"EV charge override for '{self.load_name}' updated: {requested_mode} now running {duration_text}.", extra=NO_BANNER)
 
         if self.expiry_timestamp > 0 and time.time() >= self.expiry_timestamp:
             self._end(f"{self.mode} ran for the requested duration.")

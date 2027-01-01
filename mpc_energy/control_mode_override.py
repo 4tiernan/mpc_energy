@@ -1,5 +1,5 @@
 import time
-from mpc_logger import logger
+from mpc_logger import NO_BANNER, logger
 
 
 class ControlModeOverrideManager:
@@ -86,7 +86,7 @@ class ControlModeOverrideManager:
 
         if(requested_mode is None or requested_mode == "Disabled"):
             if(self.state["active"]):
-                logger.warning("Control mode override disabled by user.")
+                logger.warning("Control mode override disabled by user.", extra=NO_BANNER)
                 self.reset()
             return False
 
@@ -103,28 +103,28 @@ class ControlModeOverrideManager:
             }
 
             if(duration_minutes is None):
-                logger.warning(f"Control mode override started: {requested_mode} until price changes.")
+                logger.warning(f"Control mode override started: {requested_mode} until price changes.", extra=NO_BANNER)
             else:
-                logger.warning(f"Control mode override started: {requested_mode} for {duration_minutes} minutes.")
+                logger.warning(f"Control mode override started: {requested_mode} for {duration_minutes} minutes.", extra=NO_BANNER)
 
         elif(self.state["duration_selection"] != duration_selection): # If the override is in progress but the duration changes, update the duration and log the change. 
             self.state["duration_selection"] = duration_selection
             self.state["expiry_timestamp"] = self.get_expiry_timestamp(duration_minutes)
 
             if(duration_minutes is None):
-                logger.warning(f"Control mode override updated: {requested_mode} now running until price changes.")
+                logger.warning(f"Control mode override updated: {requested_mode} now running until price changes.", extra=NO_BANNER)
             else:
-                logger.warning(f"Control mode override updated: {requested_mode} timer reset to {duration_minutes} minutes.")
+                logger.warning(f"Control mode override updated: {requested_mode} timer reset to {duration_minutes} minutes.", extra=NO_BANNER)
 
         current_price = self.get_price_for_mode(self.state["mode"], price_data)
 
         if(self.ha_mqtt.control_mode_override_duration_selector.state == "Till Price Change" and current_price != self.state["start_price"]): # If the price trigger is selected and the price changes, end the override
-            logger.warning(f"Control mode override ended due to price change from {self.state['start_price']} to {current_price} c/kWh.")
+            logger.warning(f"Control mode override ended due to price change from {self.state['start_price']} to {current_price} c/kWh.", extra=NO_BANNER)
             self.reset()
             return False
 
         if(self.state["expiry_timestamp"] > 0 and time.time() >= self.state["expiry_timestamp"]): # If the expiry timestamp is set and its expired, end the override. 
-            logger.warning(f"Control mode override ended after requested duration in mode {self.state['mode']}.")
+            logger.warning(f"Control mode override ended after requested duration in mode {self.state['mode']}.", extra=NO_BANNER)
             self.reset()
             return False
 

@@ -41,15 +41,19 @@ class EVLoad(OptionalLoad):
         charger_model: str,
         nominal_ac_voltage: float,
         min_charge_current: float,
-        max_charge_current: float,
+        charger_max_current: float,
+        car_max_current: float,
+        charger_three_phase: bool,
+        car_three_phase: bool,
         charge_current_entity_id: str,
         charge_enable_entity_id: str,
         debias_load: bool,
         plug_forecast_enabled: bool = False,
         plug_forecast_weeks: int = PlugInForecast.DEFAULT_WEEKS,
+        power_unit: str = "kW",
     ):
         # Optional load required params
-        super().__init__(name, load_type, reward_cents_per_kwh, debias_load)
+        super().__init__(name, load_type, reward_cents_per_kwh, debias_load, power_unit)
         
         # EV specific params
         self.power_entity_id = power_entity_id
@@ -61,7 +65,11 @@ class EVLoad(OptionalLoad):
         self.charger_model = charger_model
         self.nominal_ac_voltage = nominal_ac_voltage
         self.min_charge_current = min_charge_current
-        self.max_charge_current = max_charge_current
+        # The charger and car limits are kept separate, as only the charger's apply to a guest EV (see EVCharger)
+        self.charger_max_current = charger_max_current
+        self.car_max_current = car_max_current
+        self.charger_three_phase = charger_three_phase
+        self.car_three_phase = car_three_phase
         self.charge_current_entity_id = charge_current_entity_id
         self.charge_enable_entity_id = charge_enable_entity_id
         self.plug_forecast_enabled = plug_forecast_enabled
@@ -166,6 +174,11 @@ class EVLoad(OptionalLoad):
 
         if self.charge_override is not None and self.charge_override.consume_changed():
             changed = True # Replan when an override starts, changes or ends
+
+        phases = getattr(self.charger, "available_phases", None)
+        if self._is_guest_mode(current_mode) and phases != getattr(self, "_last_guest_phases", phases):
+            changed = True # Replan with the new power limits when a single phase guest EV is detected
+        self._last_guest_phases = phases
             
         return changed
 
@@ -674,7 +687,7 @@ class EVLoad(OptionalLoad):
         ev_kw = current_target
         if self.power_entity_id:
             try:
-                ev_kw = max(float(self.ha.get_numeric_state(self.power_entity_id)), 0.0)
+                ev_kw = max(self.get_power_kw(), 0.0)
             except Exception:
                 pass # Fall back to the last target
 
@@ -711,6 +724,7 @@ class EVLoad(OptionalLoad):
             "reward_cents_per_kwh": self.reward_cents_per_kwh,
 
             "power_entity_id": self.power_entity_id,
+            "power_unit": self.power_unit,
             "level_entity_id": self.level_entity_id,
             "capacity_kwh": self.capacity_kwh,
             "min_level_limit": self.min_level_limit,
@@ -719,11 +733,13 @@ class EVLoad(OptionalLoad):
             "charger_model": self.charger_model,
             "nominal_ac_voltage": self.nominal_ac_voltage,
             "min_charge_current": self.min_charge_current,
-            "max_charge_current": self.max_charge_current,
+            "charger_max_current": self.charger_max_current,
+            "car_max_current": self.car_max_current,
+            "charger_three_phase": self.charger_three_phase,
+            "car_three_phase": self.car_three_phase,
             "charge_current_entity_id": self.charge_current_entity_id,
             "charge_enable_entity_id": self.charge_enable_entity_id,
             "three_phase_available_entity_id": getattr(self.charger, 'three_phase_available_entity_id', None) if self.charger else None,
-            "three_phase_available": getattr(self.charger, 'three_phase_available', None) if self.charger else None,
             "debias_load": self.debias_load,
             "charge_start_entity_id": getattr(self.charger, 'charge_start_entity_id', "") if self.charger else "",
             "charge_stop_entity_id": getattr(self.charger, 'charge_stop_entity_id', "") if self.charger else "",
@@ -746,6 +762,7 @@ class EVLoad(OptionalLoad):
             reward_cents_per_kwh=float(item.get("reward_cents_per_kwh", 0.0) or 0.0),
 
             power_entity_id=str(item.get("power_entity_id", "")).strip(),
+            power_unit=str(item.get("power_unit") or "kW"),
             level_entity_id=str(item.get("level_entity_id", "")).strip(),
             capacity_kwh=float(item.get("capacity_kwh", 0.0) or 0.0),
             min_level_limit=float(item.get("min_level_limit", 0.0) or 0.0),
@@ -754,11 +771,13 @@ class EVLoad(OptionalLoad):
             charger_model=str(item.get("charger_model", "Generic")).strip(),
             nominal_ac_voltage=float(item.get("nominal_ac_voltage", 230.0) or 230.0),
             min_charge_current=float(item.get("min_charge_current", 0.0) or 0.0),
-            max_charge_current=float(item.get("max_charge_current", 0.0) or 0.0),
+            charger_max_current=float(item.get("charger_max_current", 0.0) or 0.0),
+            car_max_current=float(item.get("car_max_current", 0.0) or 0.0),
+            charger_three_phase=bool(item.get("charger_three_phase", False)),
+            car_three_phase=bool(item.get("car_three_phase", False)),
             charge_current_entity_id=str(item.get("charge_current_entity_id", "")).strip(),
             charge_enable_entity_id=str(item.get("charge_enable_entity_id", "")).strip(),
             #three_phase_available_entity_id=str(item.get("three_phase_available_entity_id", "")).strip(),
-            #three_phase_available=bool(item.get("three_phase_available", False)),
             debias_load=bool(item.get("debias_load", True)),
             plug_forecast_enabled=bool(item.get("plug_forecast_enabled", False)),
             plug_forecast_weeks=int(item.get("plug_forecast_weeks", PlugInForecast.DEFAULT_WEEKS) or PlugInForecast.DEFAULT_WEEKS),

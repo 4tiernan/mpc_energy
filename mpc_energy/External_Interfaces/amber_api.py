@@ -96,12 +96,10 @@ class AmberAPI:
             raise AmberAPIRequestError(f"Amber API error: {e}") from None
             
 
-        self.rate_limit_remaining = r.headers.get("RateLimit-Remaining")
+        rate_limit_remaining = r.headers.get("RateLimit-Remaining")
         self.seconds_till_rate_limit_reset = r.headers.get("RateLimit-Reset")
-        if(self.rate_limit_remaining != None):
-            self.rate_limit_remaining = int(self.rate_limit_remaining)
-        else:
-            self.rate_limit_remaining = 0
+        if(rate_limit_remaining != None): # Not every response has it (e.g. AWS rate limiting), so keep the last known value
+            self.rate_limit_remaining = int(rate_limit_remaining)
         if(self.seconds_till_rate_limit_reset != None):
             self.seconds_till_rate_limit_reset = int(self.seconds_till_rate_limit_reset)
         else: 

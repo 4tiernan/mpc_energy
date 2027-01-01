@@ -8,6 +8,7 @@ class TeslaAPICharger(EVCharger):
     """
     EV Charger implementation for Tesla vehicles using the Tesla API.
     """
+    controls_home_car = True
     def __init__(
             self, 
             name: str, 
@@ -16,7 +17,10 @@ class TeslaAPICharger(EVCharger):
             plugged_in_entity_id: str,
             nominal_ac_voltage: float,
             min_charge_current: float,
-            max_charge_current: float,
+            charger_max_current: float,
+            car_max_current: float,
+            charger_three_phase: bool,
+            car_three_phase: bool,
 
             power_entity_id: str,
             three_phase_available_entity_id: str,
@@ -31,7 +35,7 @@ class TeslaAPICharger(EVCharger):
         self.plugged_in_entity_id = plugged_in_entity_id
         self.nominal_ac_voltage = nominal_ac_voltage
         self.min_charge_current = min_charge_current
-        self.max_charge_current = max_charge_current
+        self.set_limits(charger_max_current, car_max_current, charger_three_phase, car_three_phase)
 
         self.min_charge_power_kw = (self.nominal_ac_voltage * self.min_charge_current) / 1000.0
         self.max_charge_power_kw = (self.nominal_ac_voltage * self.max_charge_current) / 1000.0
@@ -53,8 +57,11 @@ class TeslaAPICharger(EVCharger):
         """
         self.car_plugged_in = self.ha.get_boolean_state(self.plugged_in_entity_id)
 
-        self.three_phase_available = self.ha.get_boolean_state(self.three_phase_available_entity_id) if self.three_phase_available_entity_id else False
-        self.available_phases = 3 if (self.three_phase_available and self.car_plugged_in) else 1
+        if self.three_phase_available_entity_id: # Reports the phases really in use, so it's used instead of the configured capabilities
+            three_phase = self.car_plugged_in and self.ha.get_boolean_state(self.three_phase_available_entity_id)
+        else:
+            three_phase = self.three_phase_capable
+        self.available_phases = 3 if three_phase else 1
 
         self.min_charge_power_kw = (self.available_phases * self.nominal_ac_voltage * self.min_charge_current) / 1000.0
         self.max_charge_power_kw = (self.available_phases * self.nominal_ac_voltage * self.max_charge_current) / 1000.0

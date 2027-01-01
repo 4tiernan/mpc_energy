@@ -1,3 +1,8 @@
+## 2.1.0
+* Added a Bill Forecast page, which predicts your bill from your billing period, billing frequency, daily charge, other fees and government grants. It's only an estimate, so use it as an approximate guide and don't rely on it.
+* The Bill Forecast page also shows when your grid power cost the most during the billing period, and what you could have saved by using it at a cheaper time.
+
+
 ## 2.0.0
 * <font color="red">**Breaking (For existing automations):**</font> `Next Grid Interaction` is now positive for import and negative for export. <font color="red">Check any automations that use it.</font>
 * Split the EV current limit and three phase setting into separate charger and car settings. Existing loads are converted automatically, with both set to the old value. Check them on the Optional Loads page.

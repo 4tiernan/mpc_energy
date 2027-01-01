@@ -47,6 +47,11 @@ EFFECTIVE_PRICE_EXTRA_LOAD_HOURS = 1.0
 # ---------- Bill forecast ----------
 BILLING_BACKFILL_DAYS = 100         # Days to look back in Home Assistant's history for any not recorded yet. Covers a quarterly bill.
 BILLING_HISTORY_KEEP_DAYS = 400     # Days of recorded grid costs to keep
+BILLING_AVERAGE_DAYS = 28           # Days without a plan or a record use the average of up to this many of the latest recorded days
+BILLING_CHEAPEST_SLOTS = 4          # Savings compare with the average of this many of the day's cheapest half hours
+BILLING_MAX_GRID_KW = 100           # An energy reading that needs more power than this is a sensor glitch
+BILLING_RETRY_S = 30*60             # Wait this long after failing to record a day before trying another
+BILLING_RETRY_DAY_S = 6*60*60       # Wait this long before trying the day that failed, so it can't hold up the others
 
 
 # ---------- Notifications ----------

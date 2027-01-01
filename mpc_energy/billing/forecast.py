@@ -4,6 +4,7 @@ import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
+import const
 from billing.history import SLOT_MINUTES, SLOTS_PER_DAY, DayCosts
 
 FREQUENCY_DAYS = {"weekly": 7, "fortnightly": 14}
@@ -12,8 +13,6 @@ FREQUENCIES = [*FREQUENCY_DAYS, *FREQUENCY_MONTHS]
 AMOUNT_MONTHS = {"month": 1, "quarter": 3, "year": 12} # A fee or grant can also be per "bill" or "day"
 AMOUNT_PERIODS = ["bill", "day", *AMOUNT_MONTHS]
 DAYS_PER_MONTH = 365.25 / 12
-AVERAGE_DAYS = 28 # Days without a plan or a record use the average of up to this many of the latest recorded days
-CHEAPEST_SLOTS = 4 # Savings compare with the average of the cheapest 2 hours of the same day
 
 
 @dataclass(frozen=True)
@@ -141,7 +140,7 @@ def forecast_bill(period: BillingPeriod, today: datetime.date, history: dict[dat
     bill.actual_days, bill.estimated_days, bill.forecast_days = len(recorded), missing, len(planned) + unplanned
 
     average = None
-    latest = [history[date].net_cost for date in sorted(history) if date < today][-AVERAGE_DAYS:] or list(plan.coming.values() if plan else [])
+    latest = [history[date].net_cost for date in sorted(history) if date < today][-const.BILLING_AVERAGE_DAYS:] or list(plan.coming.values() if plan else [])
     if latest:
         average = sum(latest) / len(latest)
     elif missing or unplanned:
@@ -200,6 +199,6 @@ def costliest_times(days: dict[datetime.date, DayCosts], limit: int = 5) -> list
         kwh, cost = sum(day.import_kwh[start:end]), sum(day.import_cost[start:end])
         if kwh <= 0:
             continue
-        cheapest = sum(sorted(day.import_price)[:CHEAPEST_SLOTS]) / CHEAPEST_SLOTS
+        cheapest = sum(sorted(day.import_price)[:const.BILLING_CHEAPEST_SLOTS]) / const.BILLING_CHEAPEST_SLOTS
         times.append(CostlyTime(date, start, end, kwh, cost, max(cost - kwh * cheapest, 0.0)))
     return sorted(times, key=lambda t: t.cost, reverse=True)[:limit] # Limited last, as a long time can cost more than a short peak

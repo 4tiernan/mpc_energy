@@ -20,10 +20,7 @@ EXPORT_PRICE_ENTITY_ID = "sensor.mpc_energy_manager_device_feed_in_price"
 
 COVERAGE_TOLERANCE = datetime.timedelta(minutes=60) # A day is only recorded if its history starts within this of midnight
 RESET_WINDOW = datetime.timedelta(minutes=60) # The daily energy sensors can reset up to this long after midnight
-MAX_GRID_KW = 100 # An energy reading that needs more power than this is a sensor glitch
 DAY_FINISHED_DELAY = datetime.timedelta(minutes=10) # Gives Home Assistant time to save the last readings of the day
-RETRY_S = 30 * 60 # Wait this long after a failure before trying another day
-RETRY_DAY_S = 6 * 60 * 60 # And this long before trying the day that failed, so it can't hold up the others
 
 
 @dataclass
@@ -53,7 +50,7 @@ def energy_increases(readings: list[Any], start: datetime.datetime) -> Iterator[
             highest = reading.state
         elif reading.state > highest:
             hours = max((reading.time - last_time).total_seconds() / 3600, 5 / 60)
-            if reading.state - highest > MAX_GRID_KW * hours:
+            if reading.state - highest > const.BILLING_MAX_GRID_KW * hours:
                 continue
             yield reading.time, reading.state - highest
             highest = reading.state
@@ -154,10 +151,10 @@ class BillingRecorder:
             self._save()
             logger.debug(f"Recorded the grid costs for {date}: ${day.net_cost:.2f}")
         except Exception as e:
-            self.paused_until = time.time() + RETRY_S
+            self.paused_until = time.time() + const.BILLING_RETRY_S
             if date is not None:
                 self.days.pop(date, None)
-                self.retry_at[date] = time.time() + RETRY_DAY_S
+                self.retry_at[date] = time.time() + const.BILLING_RETRY_DAY_S
             logger.warning(f"Couldn't record the grid costs for {date} for the bill forecast. It'll be tried again later. Error: {e}")
 
     def _fetch_day(self, date: datetime.date) -> DayCosts | None:

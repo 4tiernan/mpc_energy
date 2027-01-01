@@ -58,8 +58,29 @@ Several modules have side effects on import: `main.py` starts the app, `MPC.py` 
 - `MPC.py`: the `mpc_module` fixture and `make_mpc` in `tests/test_effective_price.py`.
 - Dashboard pages: Streamlit's `AppTest`, as in `tests/test_decision_explainer_page.py`.
 
-## Releases and docs
+## Documentation
+
+Any change to features, settings or behaviour that users would notice must update `docs/` in the same change, without being asked. This includes removing or correcting text that's no longer true. Search `docs/` and `README.md` for the feature, setting or entity name, as most are mentioned on several pages. Internal refactors only need `DEVELOPMENT.md`, and only if it describes what changed.
+
+| Change | Update |
+|---|---|
+| General, plant, retailer or solar setting | `CONFIGURATION.md` |
+| EV, hot water or timed load setting or behaviour | `OPTIONAL_LOADS.md` |
+| Dashboard page or plot | `DASHBOARD.md` |
+| MQTT entity or working mode | `DESCRIPTION.md` (published as "Sensors & Controls") |
+| Forecasts, objective, price handling, timing or fallbacks | `HOW_IT_WORKS.md` |
+| Warning or error the user has to act on | `FAQ.md`, under "Log messages" with the message's wording |
+| Requirements, installation or setup wizard | `ONBOARDING.md` |
+| New risk, or a change to what the app controls | `SAFETY.md` and the notice in `README.md` |
+| Code layout, MQTT payload, extension steps or tests | `DEVELOPMENT.md` |
+| Supported hardware or retailer, or a headline feature | The matching lists in both `README.md` and `index.md`, plus the relevant pages above |
+
+- Also add user-facing changes to `mpc_energy/CHANGELOG.md`, and mark anything that breaks existing automations or settings. Check whether `yaml_examples/` needs updating when entities change.
+- A new page needs front matter (`title`, `nav_order`, `permalink`) and a row in the documentation tables in `README.md` and `index.md`.
+- Renaming a heading breaks links to it. Check the other docs, the contents list at the top of the page, and `docs_link(...)` calls in `web_dashboard/`. New dashboard pages should have a `docs_link` to their section.
+- Write for Home Assistant users, not developers (except `DEVELOPMENT.md`): short, plain sentences, with settings in tables named exactly as in the web UI.
+
+## Releases
 
 - Work happens on `dev` and is released from `main`. The add-on's name in `mpc_energy/config.yaml` and `repository.yaml` differ between the two branches, so take care when merging.
 - Versions are `MAJOR.MINOR.DEV`, set in `mpc_energy/config.yaml`. `DEV` is only for `dev` builds.
-- Add user-facing changes to `mpc_energy/CHANGELOG.md`, and update the matching page in `docs/` (published with GitHub Pages and linked from the dashboard).

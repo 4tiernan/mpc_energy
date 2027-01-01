@@ -13,6 +13,7 @@ FREQUENCIES = [*FREQUENCY_DAYS, *FREQUENCY_MONTHS]
 AMOUNT_MONTHS = {"month": 1, "quarter": 3, "year": 12} # A fee or grant can also be per "bill" or "day"
 AMOUNT_PERIODS = ["bill", "day", *AMOUNT_MONTHS]
 DAYS_PER_MONTH = 365.25 / 12
+PLAN_STEP_MINUTES = 5
 
 
 @dataclass(frozen=True)
@@ -42,10 +43,20 @@ class Bill:
 
 
 @dataclass
+class GridCosts:
+    """What was paid for imports and earned from exports ($)."""
+    imports: float = 0.0
+    exports: float = 0.0
+
+    def __add__(self, other: "GridCosts") -> "GridCosts":
+        return GridCosts(self.imports + other.imports, self.exports + other.exports)
+
+
+@dataclass
 class Plan:
-    """Net grid cost ($) from the controller's latest plan."""
-    today: float # The whole day: so far, plus the rest of it
-    coming: dict[datetime.date, float]
+    """Grid costs from the controller's latest plan."""
+    today: GridCosts # The whole day: so far, plus the rest of it
+    coming: dict[datetime.date, GridCosts]
 
 
 @dataclass
@@ -85,13 +96,39 @@ def billing_period(first_day: datetime.date, frequency: str, date: datetime.date
 
 def read_plan(output: dict[str, Any] | None, today: datetime.date) -> Plan | None:
     """Costs from the plan sent to the dashboard, or None if it isn't from today."""
-    days = (output or {}).get("daily_profit_forecast") or []
-    if not days or days[0]["date"] != today.isoformat():
+    # Only the days that the plan covers in full
+    days = {datetime.date.fromisoformat(day["date"]): GridCosts() for day in (output or {}).get("daily_profit_forecast") or []}
+    if today not in days or "import_cost_today" not in output: # It was sent by a version before 2.1.0
         return None
-    return Plan(
-        today=-(output["profit_already_today"] + days[0]["profit"]),
-        coming={datetime.date.fromisoformat(day["date"]): -day["profit"] for day in days[1:]},
-    )
+    for time, grid_kw, buy, sell in zip(output["time_index"], output["grid_net"], output["prices_buy"], output["prices_sell"]):
+        day = days.get(datetime.datetime.fromisoformat(time).date())
+        if day is not None:
+            kwh = grid_kw * PLAN_STEP_MINUTES / 60
+            day.imports += max(kwh, 0) * buy
+            day.exports += max(-kwh, 0) * sell
+    return Plan(today=GridCosts(output["import_cost_today"], output["export_profit_today"]) + days.pop(today), coming=days)
+
+
+def money(value: float) -> str:
+    return f"-${abs(value):,.2f}" if round(value, 2) < 0 else f"${abs(value):,.2f}"
+
+
+def _average_day(period: BillingPeriod, today: datetime.date, history: dict[datetime.date, DayCosts], plan: Plan | None) -> GridCosts | None:
+    """An average day of this bill. If it doesn't have many recorded days yet, the closest ones before or after it are added."""
+    def days_outside(date: datetime.date) -> int:
+        return max((period.start - date).days, (date - period.end).days, 0)
+
+    closest = sorted((date for date in history if date < today), key=days_outside)
+    own = sum(1 for date in closest if days_outside(date) == 0)
+    costs = [_recorded_costs(history[date]) for date in closest[:max(own, const.BILLING_MIN_AVERAGE_DAYS)]] or list(plan.coming.values() if plan else [])
+    if not costs:
+        return None
+    total = sum(costs, GridCosts())
+    return GridCosts(total.imports / len(costs), total.exports / len(costs))
+
+
+def _recorded_costs(day: DayCosts) -> GridCosts:
+    return GridCosts(sum(day.import_cost), sum(day.export_credit))
 
 
 def amount_for_period(item: dict[str, Any], period: BillingPeriod) -> float:
@@ -139,26 +176,32 @@ def forecast_bill(period: BillingPeriod, today: datetime.date, history: dict[dat
             unplanned += 1
     bill.actual_days, bill.estimated_days, bill.forecast_days = len(recorded), missing, len(planned) + unplanned
 
-    average = None
-    latest = [history[date].net_cost for date in sorted(history) if date < today][-const.BILLING_AVERAGE_DAYS:] or list(plan.coming.values() if plan else [])
-    if latest:
-        average = sum(latest) / len(latest)
-    elif missing or unplanned:
+    average = _average_day(period, today, history, plan)
+    if average is None and (missing or unplanned):
         return None
 
     def days(count: int) -> str:
         return f"{count} day{'' if count == 1 else 's'}"
 
+    def add_lines(name: str, import_detail: str, export_detail: str, costs: GridCosts) -> None:
+        bill.lines.append((f"{name} imports", import_detail, costs.imports))
+        bill.lines.append((f"{name} exports", export_detail, -costs.exports))
+
+    def add_average_lines(name: str, count: int) -> None:
+        imports, exports = (f"{days(count)} at your average of {money(value)} a day" for value in (average.imports, average.exports))
+        add_lines(name, imports, exports, GridCosts(count * average.imports, count * average.exports))
+
     if recorded:
         import_kwh, export_kwh = (sum(sum(values) for values in column) for column in ([d.import_kwh for d in recorded], [d.export_kwh for d in recorded]))
-        bill.lines.append(("Imports so far", f"{import_kwh:.1f} kWh over {days(len(recorded))}", sum(sum(d.import_cost) for d in recorded)))
-        bill.lines.append(("Exports so far", f"{export_kwh:.1f} kWh over {days(len(recorded))}", -sum(sum(d.export_credit) for d in recorded)))
+        import_detail, export_detail = (f"{kwh:.1f} kWh over {days(len(recorded))}" for kwh in (import_kwh, export_kwh))
+        add_lines("Recorded", import_detail, export_detail, sum((_recorded_costs(day) for day in recorded), GridCosts()))
     if missing:
-        bill.lines.append(("Days without a record", f"{days(missing)} at your average of ${average:.2f}", missing * average))
+        add_average_lines("Estimated", missing)
     if planned:
-        bill.lines.append(("Planned days", f"{days(len(planned))}{', including today' if period.start <= today <= period.end else ''}, imports less exports", sum(planned)))
+        detail = f"{days(len(planned))}{', including today' if period.start <= today <= period.end else ''}"
+        add_lines("Planned", detail, detail, sum(planned, GridCosts()))
     if unplanned:
-        bill.lines.append(("Remaining days", f"{days(unplanned)} at your average of ${average:.2f}", unplanned * average))
+        add_average_lines("Later", unplanned)
 
     if settings["daily_charge"]:
         bill.lines.append(("Daily charge", f"{days(period.days)} at {settings['daily_charge']:g} c", settings["daily_charge"] / 100 * period.days))

@@ -27,8 +27,9 @@ def page(monkeypatch):
     tz = datetime.timezone.utc
     today = datetime.datetime.now(tz).date()
     costs = DayCosts([0.0] * 36 + [4.0] * 2 + [0.0] * 10, [0.0] * 36 + [2.0] * 2 + [0.0] * 10, [0.0] * 48, [0.0] * 48, [0.1] * 36 + [0.5] * 2 + [0.1] * 10)
-    output = {"time_index": [f"{today}T00:00:00+00:00"], "profit_already_today": -1.0, "daily_profit_forecast": [
-        {"date": (today + datetime.timedelta(days=n)).isoformat(), "profit": -2.0} for n in range(7)]}
+    dates = [(today + datetime.timedelta(days=n)).isoformat() for n in range(7)]
+    output = {"time_index": [f"{date}T00:00:00+00:00" for date in dates], "grid_net": [48.0] * 7, "prices_buy": [0.5] * 7, "prices_sell": [0.1] * 7, # $2 a day
+              "import_cost_today": 1.5, "export_profit_today": 0.5, "daily_profit_forecast": [{"date": date, "profit": -2.0} for date in dates]}
     client = MagicMock()
     client.loop_start.side_effect = lambda: client.on_message(None, None, MagicMock(topic="home/mpc/output", payload=json.dumps(output)))
     save = MagicMock()
@@ -65,9 +66,9 @@ def test_first_visit_asks_for_settings_and_saves_them(page):
     page.history = {}
     app = page.run()
     assert not app.exception and not app.metric
-    assert "Save your billing settings" in text(app)
+    assert "Save your billing settings" in text(app) and "including GST" in text(app)
     next(box for box in app.number_input if box.label == "Number of grants").set_value(1).run()
-    next(box for box in app.number_input if box.label == "Amount ($)").set_value(50.0).run()
+    next(box for box in app.number_input if box.label == "Amount ($, inc. GST)").set_value(50.0).run()
     next(button for button in app.button if button.label == "Save Billing Settings").click().run()
     saved = page.save.call_args[0][0]
     assert saved["billing_grants"] == [{"name": "Energy rebate", "amount": 50.0, "per": "bill"}] and saved["billing_fees"] == []

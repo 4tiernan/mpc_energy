@@ -66,6 +66,14 @@ class GenericTOUInterface:
 
         return 0.0
 
+    def import_price_at(self, when: datetime) -> float:
+        """Import price (c/kWh) at a time, without rounding. End times are inclusive, so seconds are left out."""
+        return self._price_for_min(self.import_windows, when.replace(second=0, microsecond=0))
+
+    def export_price_at(self, when: datetime) -> float:
+        """Export price (c/kWh) at a time, without rounding."""
+        return self._price_for_min(self.export_windows, when.replace(second=0, microsecond=0))
+
     def _build_5min_forecast(self, windows, required_5min_periods: int, timeline_start: datetime):
         intervals = []
         for i in range(required_5min_periods):

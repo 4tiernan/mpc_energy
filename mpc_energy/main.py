@@ -456,7 +456,10 @@ while(started == False):
             opt_load.prepare_forecast()
 
         decision_explainer = DecisionExplainer(mpc, ha_mqtt, control_mode_override_manager)
-        billing_recorder = BillingRecorder(ha, plant.plant_daily_import_kwh_entity_id, plant.plant_daily_export_kwh_entity_id)
+        billing_recorder = BillingRecorder(
+            ha, plant.plant_daily_import_kwh_entity_id, plant.plant_daily_export_kwh_entity_id,
+            tariff=(generic.import_price_at, generic.export_price_at) if config_manager.energy_retailer == "generic" else None,
+        )
         history_backfill.start() # Last, so it isn't started again if startup is retried
 
         started = True

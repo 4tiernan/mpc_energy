@@ -105,6 +105,7 @@ Each plan is published as retained JSON to `home/mpc/output`. Lists have one val
 | `plan_modes` | – | Working mode |
 | `soc_min`, `soc_max` | kWh | Battery limits (single values) |
 | `profit_already_today`, `profit_remaining_today`, `profit_tomorrow` | $ | Single values |
+| `import_cost_today`, `export_profit_today` | $ | So far today (single values) |
 | `daily_profit_forecast` | $ | List of `{date, profit}` for each day, starting today |
 | `operating_mode` | – | Mode running when the plan was made |
 | `manual_override`, `override_mode`, `override_remaining_seconds` | – | Control mode override status |

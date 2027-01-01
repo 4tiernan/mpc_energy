@@ -8,7 +8,7 @@ import streamlit as st
 
 import config_manager
 import const
-from billing.forecast import AMOUNT_PERIODS, FREQUENCIES, billing_period, costliest_times, forecast_bill, read_plan, slot_range
+from billing.forecast import AMOUNT_PERIODS, FREQUENCIES, billing_period, costliest_times, forecast_bill, money, read_plan, slot_range
 from billing.history import SLOTS_PER_DAY, load_billing_history
 from web_dashboard.common import docs_link, escape_markdown, render_sidebar
 
@@ -45,10 +45,6 @@ def get_plan_output() -> dict | None:
     return output or None
 
 
-def money(value: float) -> str:
-    return f"-${abs(value):,.2f}" if round(value, 2) < 0 else f"${abs(value):,.2f}"
-
-
 def date_text(date: datetime.date) -> str:
     return f"{date.day} {date:%b %Y}"
 
@@ -62,7 +58,7 @@ def edit_items(label: str, key: str, saved: list[dict], example: str) -> list[di
         name, amount, per = st.columns([3, 1, 1])
         items.append({
             "name": name.text_input("Name", value=item["name"], key=f"{key}_{i}_name").strip() or example,
-            "amount": amount.number_input("Amount ($)", min_value=0.0, value=float(item["amount"]), step=1.0, key=f"{key}_{i}_amount"),
+            "amount": amount.number_input("Amount ($, inc. GST)", min_value=0.0, value=float(item["amount"]), step=1.0, key=f"{key}_{i}_amount"),
             "per": per.selectbox("Per", AMOUNT_PERIODS, index=AMOUNT_PERIODS.index(item["per"]), key=f"{key}_{i}_per"),
         })
     return items
@@ -71,6 +67,9 @@ def edit_items(label: str, key: str, saved: list[dict], example: str) -> list[di
 def render_settings(config: dict, today: datetime.date) -> None:
     is_set = bool(config.get("billing_start_date"))
     with st.expander("⚙️ Billing settings", expanded=not is_set):
+        st.info(
+            "**Enter every amount including GST.** Many bills list prices without GST and add it at the end. If yours does, multiply them by 1.1, "
+            "e.g. a \\$1.50 daily charge becomes 165 c. This includes any grants your bill adds GST to.", icon="ℹ️")
         start_col, frequency_col, charge_col = st.columns(3)
         start = start_col.date_input(
             "First Day of a Bill", value=datetime.date.fromisoformat(config["billing_start_date"]) if is_set else today.replace(day=1),
@@ -79,10 +78,10 @@ def render_settings(config: dict, today: datetime.date) -> None:
         )
         frequency = frequency_col.selectbox("Billing Frequency", FREQUENCIES, index=FREQUENCIES.index(config.get("billing_frequency", "monthly")), format_func=str.capitalize)
         daily_charge = charge_col.number_input(
-            "Daily Charge (c/day)", min_value=0.0, value=float(config.get("billing_daily_charge", 0.0)), step=1.0,
-            help="Your daily supply or usage charge in cents, including GST.",
+            "Daily Charge (c/day, inc. GST)", min_value=0.0, value=float(config.get("billing_daily_charge", 0.0)), step=1.0,
+            help="Your daily supply or usage charge in cents, including GST. If your bill lists it without GST, multiply it by 1.1.",
         )
-        st.markdown("**Other fees**, such as a retailer subscription or metering. Include GST.")
+        st.markdown("**Other fees**, such as a retailer subscription or metering.")
         fees = edit_items("fees", "billing_fee", config.get("billing_fees", []), "Subscription")
         st.markdown("**Government grants**, such as rebates and concessions. These are taken off your bill.")
         grants = edit_items("grants", "billing_grant", config.get("billing_grants", []), "Energy rebate")
@@ -127,7 +126,7 @@ def render_heatmap(days: dict) -> None:
     dates = sorted(days)
     times = [slot_range(slot, slot + 1) for slot in range(SLOTS_PER_DAY)]
     hover = [[
-        f"{date:%a} {date.day} {date:%b}, {times[slot]}<br>{days[date].import_kwh[slot]:.2f} kWh at {days[date].import_price[slot] * 100:.0f} c/kWh"
+        f"{date:%a} {date.day} {date:%b}, {times[slot]}<br>{days[date].import_kwh[slot]:.2f} kWh at {days[date].import_price[slot] * 100:.1f} c/kWh"
         f"<br><b>{money(days[date].import_cost[slot])}</b>" for date in dates] for slot in range(SLOTS_PER_DAY)]
     fig = go.Figure(go.Heatmap(
         x=[f"{date:%a} {date.day} {date:%b}" for date in dates], y=[time.split(" ")[0] for time in times],
@@ -152,11 +151,11 @@ def render_costliest_times(days: dict) -> None:
     share = f", {worst.cost / total:.0%} of your import costs" if total > 0 and worst.cost <= total else ""
     st.markdown(escape_markdown(
         f"Your most expensive time was {worst.date:%A} {date_text(worst.date)}, {slot_range(worst.start_slot, worst.end_slot)}. "
-        f"You used {worst.kwh:.1f} kWh from the grid at an average of {worst.price * 100:.0f} c/kWh, costing {money(worst.cost)}{share}."
+        f"You used {worst.kwh:.1f} kWh from the grid at an average of {worst.price * 100:.1f} c/kWh, costing {money(worst.cost)}{share}."
     ))
     rows = ["| When | Energy | Average price | Cost | Possible saving |", "|---|---:|---:|---:|---:|"]
     for t in times:
-        cells = [f"{t.date:%a} {t.date.day} {t.date:%b}, {slot_range(t.start_slot, t.end_slot)}", f"{t.kwh:.1f} kWh", f"{t.price * 100:.0f} c/kWh", money(t.cost), money(t.saving)]
+        cells = [f"{t.date:%a} {t.date.day} {t.date:%b}, {slot_range(t.start_slot, t.end_slot)}", f"{t.kwh:.1f} kWh", f"{t.price * 100:.1f} c/kWh", money(t.cost), money(t.saving)]
         rows.append(f"| {' | '.join(escape_markdown(cell) for cell in cells)} |")
     st.markdown("\n".join(rows))
     st.caption(
@@ -209,7 +208,7 @@ else:
     if plan is None and period == current:
         st.caption("The latest plan isn't available, so the days left use your average day.")
     if bill.estimated_days:
-        st.caption("MPC Energy has only recorded your daily costs since the 2.1.0 update. Days without a record are from before then or before MPC Energy was installed, and had already been deleted from Home Assistant or weren't complete.")
+        st.caption("MPC Energy has only recorded your daily costs since the 2.1.0 update. Days without a record are from before then or before MPC Energy was installed, and had already been deleted from Home Assistant, weren't complete, or MPC Energy was stopped for some of the day. They use the average of this bill's recorded days, or the nearest ones if it only has a few.")
     if config_manager.get_demand_tariff_enabled(config) and demand_settings(config) is None:
         st.caption("Your demand charge isn't included, as its times aren't known here. You can add an estimate to your other fees.")
 

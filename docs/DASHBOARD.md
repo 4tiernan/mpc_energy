@@ -81,23 +81,26 @@ Use this to predict your bill, and find the times that cost you the most.
 ### Billing settings
 Open **Billing settings** on the page. They apply as soon as you save them, without a restart.
 
+**Enter every amount including GST.** Many bills list prices without GST and add it at the end. If yours does, multiply them by 1.1, e.g. a $1.50 daily charge becomes 165 c. Your [import prices](CONFIGURATION.md#generic) need to include it too.
+
 | Setting | Description |
 |---|---|
 | **First Day of a Bill** | The first day of any billing period, such as on your last bill. The others are worked out from it. |
 | **Billing Frequency** | Weekly, fortnightly, monthly, every 2 months or quarterly. |
 | **Daily Charge** (c/day) | Your daily supply or usage charge, including GST. |
 | **Other fees** | Up to 10, such as a subscription. Each is per bill, day, month, quarter or year. |
-| **Government grants** | Up to 10, such as rebates and concessions. These are taken off the bill. |
+| **Government grants** | Up to 10, such as rebates and concessions. These are taken off the bill. If your bill adds GST to them, include it. |
 
 Fees and grants are shared out to suit your billing period, e.g. a $75 per quarter grant takes $25 off a monthly bill.
 
 ### How the bill is predicted
-- **Past days** use your recorded imports and exports, at the prices at the time.
-- **Today and the next 6 days** use the plan.
-- **Later days** use the average of your last 28 recorded days. Past days that weren't recorded do too.
+- **Recorded** days use your actual imports and exports, at the prices at the time.
+- **Planned** days are today and the next 6, from the plan. It allows for your house using 20% more than forecast, so they can look a little expensive.
+- **Later** days use the average of this bill's recorded days. If it has fewer than 7, the nearest days from other bills are added.
+- **Estimated** days are past days without a record, and use the same average. This includes days when MPC Energy was stopped while you were buying or selling, as it doesn't know the prices. Generic prices are fixed, so those days are still recorded.
 - **Demand charge** is added for Flow Power and Generic if you have a [demand tariff](CONFIGURATION.md#demand-tariff). It uses your highest half hour so far in the demand window, and charges that peak for each month of the bill. Amber's demand times aren't recorded, so add an estimate to your other fees.
 
-Your real bill will differ, as the forecasts can be wrong, recorded prices are rounded to the nearest cent and your inverter's measurements won't exactly match your meter.
+Your real bill will differ, as the forecasts can be wrong, recorded prices are rounded to the nearest cent (except for Generic) and your inverter's measurements won't exactly match your meter.
 
 Since the 2.1.0 update, MPC Energy records each day after midnight and keeps it for 400 days. At first it can only go back as far as Home Assistant's history, which is 10 days by default.
 

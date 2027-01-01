@@ -759,6 +759,8 @@ class MPC:
                 "effective_prices_buy": self.effective_prices_buy.tolist(),
                 "effective_prices_sell": self.effective_prices_sell.tolist(),
                 "profit_already_today": float(self.daily_profit),
+                "import_cost_today": float(self.plant.daily_import_cost),
+                "export_profit_today": float(self.plant.daily_export_profit),
                 "profit_remaining_today": self.profit_remaining_today,
                 "profit_tomorrow": self.profit_tomorrow,
                 "daily_profit_forecast": daily_profit_forecast,

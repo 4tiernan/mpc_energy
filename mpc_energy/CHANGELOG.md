@@ -1,6 +1,7 @@
 ## 2.1.0
 * Added a Bill Forecast page, which predicts your bill from your billing period, billing frequency, daily charge, other fees and government grants. It's only an estimate, so use it as an approximate guide and don't rely on it.
 * The Bill Forecast page also shows when your grid power cost the most during the billing period, and what you could have saved by using it at a cheaper time.
+* Made it clearer that prices need to include GST, which many bills leave out of their price list. <font color="red">Check your import prices and demand price on the Retailer Configuration page</font>.
 * Much faster restarts. MPC Energy now saves the history its forecasts use in its own database, so it only asks Home Assistant for what's new. The first start after this update still has to read all of it, but now does most of that in the background while it runs.
 * Forecasts can now use up to 28 days of history (or 8 weeks for Plugged In Forecasting) even if Home Assistant keeps less, as MPC Energy saves its own copy. This builds up over time.
 * Fixed the battery staying in its last mode while history loaded on startup, which could be importing or exporting for several minutes. With Automatic Control on, it's now put into Self Consumption first.
@@ -23,9 +24,6 @@
 * Entities are now checked for the expected unit when you save settings and on startup, with an error if one is wrong or can't be found.
 * Recent warnings and errors are now shown as banners on the dashboard.
 * Added a Decision Explainer page, which explains why the plan is doing something (or did in the last 24 hours) by comparing it with the alternative. Open it with `Why is it doing this?` on the dashboard.
-* Added a Bill Forecast page, which predicts your bill from your billing period, daily charge, other fees and government grants. It's only an estimate, so use it as an approximate guide and don't rely on it.
-* The Bill Forecast page also shows when your grid power cost the most during the billing period, and what you could have saved by using it at a cheaper time.
-* Each day's grid energy and cost is now kept in `/data`, as Home Assistant deletes its history before the end of most billing periods.
 * Fixed debiased optional loads being taken out of the current house load for 10 to 15 minutes after they turned off, which could make it negative.
 * The warning for a negative house load now says which optional loads caused it.
 * Added links to the [online docs](https://4tiernan.github.io/mpc_energy/) to each page of the Web UI.

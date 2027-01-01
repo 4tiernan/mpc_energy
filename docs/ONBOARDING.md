@@ -65,7 +65,7 @@ You also need daily grid import and export energy sensors (kWh). If your integra
 ### Your retailer
 - **Amber:** enable developer mode in your Amber settings, open the [Developers page](https://app.amber.com.au/developers/) and generate a token. New keys can take up to 4 business days to start working.
 - **Flow Power:** install the [Flow Power HA integration](https://github.com/bolagnaise/Flow-Power-HA) (you may need to add it to the Marketplace as a custom repository). Use AEMO pricing and enter your exact tariff details. MPC Energy needs a full day of export price history before it can run, and prices can take up to 4 business days to come through.
-- **Generic:** just have your import and export prices and times ready.
+- **Generic:** just have your import and export prices and times ready. Import prices need to include GST, which many bills leave out of their price list.
 
 ## 3️⃣ Install MPC Energy
 [![Open your Home Assistant instance and show the add app repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2F4tiernan%2Fmpc_energy)

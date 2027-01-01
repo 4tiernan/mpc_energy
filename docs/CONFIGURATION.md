@@ -132,18 +132,20 @@ The import and export price sensors must be in c/kWh or $/kWh. After you first i
 ### Generic
 For fixed time-of-use tariffs. Enter up to 12 import and 12 export windows, which repeat every day.
 
+- **Enter import prices including GST.** Many bills list them without GST and add it at the end. If yours does, multiply them by 1.1, e.g. 30 c/kWh becomes 33 c/kWh.
+- Solar feed-in usually has no GST, so enter export prices as they are on your bill.
 - Times are 24-hour `HH:MM`, and prices are in c/kWh.
 - **End times are inclusive.** For a price change at 16:00, end one window at `15:59` and start the next at `16:00`.
 - Windows can cross midnight (e.g. `22:00` to `05:59`), but together must cover the whole day with no gaps or overlaps.
 
-Prices are rounded to the nearest cent.
+The plan rounds prices to the nearest cent. The [Bill Forecast](DASHBOARD.md#bill-forecast) uses them exactly for recorded days.
 
 ### Demand tariff
 Turn on **Enable demand tariff** if you're charged for your peak import.
 
 | Setting | Description |
 |---|---|
-| **Demand Price** | In **$/kW** of peak demand, not per kWh. Your network operator usually publishes it, e.g. [Energex](https://www.energex.com.au/manage-your-energy/ways-to-save-for-businesses-and-farms/tariffs/residential-tariffs). |
+| **Demand Price** | In **$/kW** of peak demand, not per kWh, including GST. Your network operator usually publishes it, e.g. [Energex](https://www.energex.com.au/manage-your-energy/ways-to-save-for-businesses-and-farms/tariffs/residential-tariffs). |
 | **Window Start / End** | When the charge applies. The end time is not included. Ignored for Amber, which provides its own times. |
 
 If Amber reports that your site has a demand tariff, MPC Energy won't start until you turn this on and enter a price.

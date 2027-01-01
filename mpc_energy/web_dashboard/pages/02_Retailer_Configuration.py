@@ -34,6 +34,10 @@ elif retailer == "generic":
     st.subheader("Generic TOU Settings")
     st.caption("Define time-of-use windows and prices. Times are in HH:MM 24-hour format. End times are inclusive and windows must cover the day continuously with no gaps. These windows will be converted to 5 minutely prices without rounding, meaning if a window ends at 16:01,  the 16:00-16:05 price will be the same as the 15:55-16:00 price. If you want a price change at 16:00, set the end time of the previous window to 15:59 and the start time of the next window to 16:00.")
 
+    st.info(
+        "**Enter import prices including GST.** Many bills list them without GST and add it at the end. If yours does, multiply them by 1.1, "
+        "e.g. 30 c/kWh becomes 33 c/kWh. Solar feed-in usually has no GST, so enter export prices as they are on your bill.", icon="ℹ️")
+
     # Import windows
     import_windows_count = st.number_input("Number of import windows (daily)", min_value=1, max_value=12, value=max(1, len(json.loads(config.get("generic_import_windows", "[]")) if config.get("generic_import_windows") else [])))
     import_windows = []
@@ -45,7 +49,7 @@ elif retailer == "generic":
         price_val = existing_import[i].get("price") if i < len(existing_import) else ("0")
         start = col1.text_input(f"Import Window {i+1} Start (HH:MM)", value=start_val)
         end = col2.text_input(f"Import Window {i+1} End (HH:MM)", value=end_val)
-        price = col3.text_input(f"Price (c/kWh)", value=str(price_val), key=f"import_window_{i}_price")
+        price = col3.text_input("Price (c/kWh, inc. GST)", value=str(price_val), key=f"import_window_{i}_price")
         import_windows.append({"start": start, "end": end, "price": price})
     new_config["generic_import_windows"] = json.dumps(import_windows)
 
@@ -78,9 +82,9 @@ new_config["demand_tariff_enabled"] = demand_tariff_enabled
 
 if demand_tariff_enabled:
     new_config["demand_price"] = st.text_input(
-        "Demand Price ($/kW)",
+        "Demand Price ($/kW, inc. GST)",
         value=config.get("demand_price", ""),
-        help="This is the price per kW (not kWh) of peak demand during the demand window. (only if you have a demand tariff)",
+        help="This is the price per kW (not kWh) of peak demand during the demand window. (only if you have a demand tariff) Include GST: if your bill or network lists it without, multiply it by 1.1.",
     )
 
     col1, col2 = st.columns(2)

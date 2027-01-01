@@ -47,7 +47,9 @@ EFFECTIVE_PRICE_EXTRA_LOAD_HOURS = 1.0
 # ---------- Bill forecast ----------
 BILLING_BACKFILL_DAYS = 100         # Days to look back in Home Assistant's history for any not recorded yet. Covers a quarterly bill.
 BILLING_HISTORY_KEEP_DAYS = 400     # Days of recorded grid costs to keep
-BILLING_AVERAGE_DAYS = 28           # Days without a plan or a record use the average of up to this many of the latest recorded days
+BILLING_MIN_AVERAGE_DAYS = 7        # Days without a plan or a record use the bill's average recorded day. With fewer than this, days from the nearest bills are added.
+BILLING_PRICE_STALE_S = 30*60       # Prices aren't used once MPC Energy has been stopped for this long
+BILLING_MAX_UNPRICED_KWH = 0.5      # Estimate the day instead if more than this was bought or sold while it was stopped
 BILLING_CHEAPEST_SLOTS = 4          # Savings compare with the average of this many of the day's cheapest half hours
 BILLING_MAX_GRID_KW = 100           # An energy reading that needs more power than this is a sensor glitch
 BILLING_RETRY_S = 30*60             # Wait this long after failing to record a day before trying another

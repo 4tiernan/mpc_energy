@@ -209,7 +209,7 @@ else:
     if plan is None and period == current:
         st.caption("The latest plan isn't available, so the days left use your average day.")
     if bill.estimated_days:
-        st.caption("Days without a record are from before MPC Energy was installed, or were deleted from Home Assistant before they could be recorded.")
+        st.caption("MPC Energy has only recorded your daily costs since the 2.1.0 update. Days without a record are from before then or before MPC Energy was installed, and had already been deleted from Home Assistant or weren't complete.")
     if config_manager.get_demand_tariff_enabled(config) and demand_settings(config) is None:
         st.caption("Your demand charge isn't included, as its times aren't known here. You can add an estimate to your other fees.")
 

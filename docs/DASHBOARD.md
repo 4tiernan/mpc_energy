@@ -99,7 +99,7 @@ Fees and grants are shared out to suit your billing period, e.g. a $75 per quart
 
 Your real bill will differ, as the forecasts can be wrong, recorded prices are rounded to the nearest cent and your inverter's measurements won't exactly match your meter.
 
-MPC Energy records each day after midnight and keeps it for 400 days. At first it can only go back as far as Home Assistant's history, which is 10 days by default.
+Since the 2.1.0 update, MPC Energy records each day after midnight and keeps it for 400 days. At first it can only go back as far as Home Assistant's history, which is 10 days by default.
 
 ### When your power cost the most
 - **The table** lists the 5 most expensive times of the billing period. **Possible saving** is what you'd have saved by buying that energy in the cheapest 2 hours of the same day.

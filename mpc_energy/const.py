@@ -44,6 +44,11 @@ EFFECTIVE_PRICE_EXTRA_LOAD_KW = 1.0
 EFFECTIVE_PRICE_EXTRA_LOAD_HOURS = 1.0
 
 
+# ---------- Bill forecast ----------
+BILLING_BACKFILL_DAYS = 100         # Days to look back in Home Assistant's history for any not recorded yet. Covers a quarterly bill.
+BILLING_HISTORY_KEEP_DAYS = 400     # Days of recorded grid costs to keep
+
+
 # ---------- Notifications ----------
 # Only notify about errors that keep happening. A single failure (e.g. the plant dropping off for a second) is
 # logged but not sent to notification channels unless it recurs this many times within the window.

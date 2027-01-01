@@ -66,6 +66,7 @@ ha_mqtt = None
 plant = None
 mpc = None
 decision_explainer = None
+billing_recorder = None
 
 app_start_timestamp = time.time()
 def start_timer() -> float:
@@ -358,6 +359,7 @@ while(started == False):
         from control_mode_override import ControlModeOverrideManager
         from loads.EV_load import EVLoad
         from decision_explainer.service import DecisionExplainer
+        from billing.history import BillingRecorder
 
         from External_Interfaces.flow_power import FlowPowerInterface
 
@@ -435,6 +437,7 @@ while(started == False):
             opt_load.prepare_forecast()
 
         decision_explainer = DecisionExplainer(mpc, ha_mqtt, control_mode_override_manager)
+        billing_recorder = BillingRecorder(ha, plant.plant_daily_import_kwh_entity_id, plant.plant_daily_export_kwh_entity_id)
 
         started = True
     except Exception as e:
@@ -756,8 +759,9 @@ while True:
                 streamlit_proc = start_streamlit_dashboard()
 
             main_loop_code()
-        elif(seconds_till_price_update > 30): # Answer any questions from the dashboard while there's time to spare
+        elif(seconds_till_price_update > 30): # Answer any questions from the dashboard and record finished days while there's time to spare
             decision_explainer.run_pending()
+            billing_recorder.run_pending()
         
         if(time.time() - int(last_alive_time_timestamp) >= 1):
             last_alive_time_timestamp = time.time()

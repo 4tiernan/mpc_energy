@@ -56,7 +56,7 @@ Each EV also adds these. See [EV](OPTIONAL_LOADS.md#ev) for details.
 | **Estimated Price** | 0/1 | `1` while Amber hasn't confirmed the current price. |
 
 ### Profit
-Negative means a net cost. Daily supply charges and retailer fees aren't included.
+Negative means a net cost. Daily supply charges and retailer fees aren't included, see the [Bill Forecast](DASHBOARD.md#bill-forecast) for those.
 
 | Sensor | Unit | Description |
 |---|---|---|

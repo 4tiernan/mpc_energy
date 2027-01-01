@@ -24,6 +24,7 @@ Paths are inside `mpc_energy/`.
 | `unit_check.py` | Checks configured entities are in the expected units |
 | `recent_issues.py` | Passes warnings and errors to the dashboard's banners |
 | `decision_explainer/` | Answers questions from the Decision Explainer page |
+| `billing/` | Records each day's grid costs, and works out the bill forecast for its dashboard page |
 | `data_helpers.py` | Puts history into 5 minute bins |
 | `plants/` | Base plant with the load and solar forecasts, and a class for each brand |
 | `loads/` | Base optional load, and the EV, hot water and timed loads |

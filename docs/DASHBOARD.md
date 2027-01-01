@@ -12,6 +12,7 @@ Open it with **Open Web UI** on the app's page. If setup isn't finished, it open
 |---|---|
 | **Dashboard** | The current plan |
 | **Decision Explainer** | [Why the plan makes its choices](#decision-explainer) |
+| **Bill Forecast** | [Your predicted bill, and when your power cost the most](#bill-forecast) |
 | **General / Plant / Retailer Configuration, Solar Forecast** | [Settings](CONFIGURATION.md) |
 | **Optional Loads** | [EV, hot water and timed loads](OPTIONAL_LOADS.md) |
 | **Load Energy** | Household energy history and forecast |
@@ -25,7 +26,7 @@ The dashboard refreshes after each 5 minute price update.
 **Warnings and errors** from the last hour are shown above the plan, with repeats grouped together. Wrong units and missing entities stay until you restart MPC Energy. **Dismiss** hides them until they happen again. The full history is in the app's log.
 
 **At the top:**
-- **Profit Already Today** and **Profit Remaining Today**. A negative value is a cost. Daily supply charges and retailer fees aren't included.
+- **Profit Already Today** and **Profit Remaining Today**. A negative value is a cost. Daily supply charges and retailer fees aren't included, see the [Bill Forecast](#bill-forecast) for those.
 - **Peak Demand**, the highest planned import in the demand window (demand tariffs only).
 - **Operating Mode** and **Override Remaining**, with a link to the [Decision Explainer](#decision-explainer).
 - **Forecast Profit** for each coming day.
@@ -71,6 +72,40 @@ MPC Energy then makes the plan again with that choice forced, and shows what eac
 - Optional loads run at their planned times in both options.
 - If Automatic Control was off, or there was a manual override, it tells you and explains what the plan would have done.
 - Changes of mode shorter than 15 minutes are left out, unless it's what's happening now.
+
+## Bill Forecast
+Use this to predict your bill, and find the times that cost you the most.
+
+**This is only an estimate.** Use the costs and savings as an approximate guide, and don't rely on them. Your real bill may be different, so check it with your retailer.
+
+### Billing settings
+Open **Billing settings** on the page. They apply as soon as you save them, without a restart.
+
+| Setting | Description |
+|---|---|
+| **First Day of a Bill** | The first day of any billing period, such as on your last bill. The others are worked out from it. |
+| **Billing Frequency** | Weekly, fortnightly, monthly, every 2 months or quarterly. |
+| **Daily Charge** (c/day) | Your daily supply or usage charge, including GST. |
+| **Other fees** | Up to 10, such as a subscription. Each is per bill, day, month, quarter or year. |
+| **Government grants** | Up to 10, such as rebates and concessions. These are taken off the bill. |
+
+Fees and grants are shared out to suit your billing period, e.g. a $75 per quarter grant takes $25 off a monthly bill.
+
+### How the bill is predicted
+- **Past days** use your recorded imports and exports, at the prices at the time.
+- **Today and the next 6 days** use the plan.
+- **Later days** use the average of your last 28 recorded days. Past days that weren't recorded do too.
+- **Demand charge** is added for Flow Power and Generic if you have a [demand tariff](CONFIGURATION.md#demand-tariff). It uses your highest half hour so far in the demand window, and charges that peak for each month of the bill. Amber's demand times aren't recorded, so add an estimate to your other fees.
+
+Your real bill will differ, as the forecasts can be wrong, recorded prices are rounded to the nearest cent and your inverter's measurements won't exactly match your meter.
+
+MPC Energy records each day after midnight and keeps it for 400 days. At first it can only go back as far as Home Assistant's history, which is 10 days by default.
+
+### When your power cost the most
+- **The table** lists the 5 most expensive times of the billing period. **Possible saving** is what you'd have saved by buying that energy in the cheapest 2 hours of the same day.
+- **The chart** shows the cost of each half hour. A dark band across many days is a good habit to shift.
+
+Energy used to charge your battery from the grid is included, which usually has a low possible saving. Choose an earlier **Billing period** to look back at it.
 
 ## Load Energy
 Use this to check the household load forecast.

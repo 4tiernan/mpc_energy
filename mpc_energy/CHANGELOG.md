@@ -15,6 +15,9 @@
 * Entities are now checked for the expected unit when you save settings and on startup, with an error if one is wrong or can't be found.
 * Recent warnings and errors are now shown as banners on the dashboard.
 * Added a Decision Explainer page, which explains why the plan is doing something (or did in the last 24 hours) by comparing it with the alternative. Open it with `Why is it doing this?` on the dashboard.
+* Added a Bill Forecast page, which predicts your bill from your billing period, daily charge, other fees and government grants. It's only an estimate, so use it as an approximate guide and don't rely on it.
+* The Bill Forecast page also shows when your grid power cost the most during the billing period, and what you could have saved by using it at a cheaper time.
+* Each day's grid energy and cost is now kept in `/data`, as Home Assistant deletes its history before the end of most billing periods.
 * Fixed debiased optional loads being taken out of the current house load for 10 to 15 minutes after they turned off, which could make it negative.
 * The warning for a negative house load now says which optional loads caused it.
 * Added links to the [online docs](https://4tiernan.github.io/mpc_energy/) to each page of the Web UI.

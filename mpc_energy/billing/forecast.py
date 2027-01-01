@@ -1,0 +1,205 @@
+# Billing periods, the bill forecast, and when the grid cost the most. Used by the Bill Forecast page.
+import calendar
+import datetime
+from dataclasses import dataclass, field
+from typing import Any
+
+from billing.history import SLOT_MINUTES, SLOTS_PER_DAY, DayCosts
+
+FREQUENCY_DAYS = {"weekly": 7, "fortnightly": 14}
+FREQUENCY_MONTHS = {"monthly": 1, "every 2 months": 2, "quarterly": 3}
+FREQUENCIES = [*FREQUENCY_DAYS, *FREQUENCY_MONTHS]
+AMOUNT_MONTHS = {"month": 1, "quarter": 3, "year": 12} # A fee or grant can also be per "bill" or "day"
+AMOUNT_PERIODS = ["bill", "day", *AMOUNT_MONTHS]
+DAYS_PER_MONTH = 365.25 / 12
+AVERAGE_DAYS = 28 # Days without a plan or a record use the average of up to this many of the latest recorded days
+CHEAPEST_SLOTS = 4 # Savings compare with the average of the cheapest 2 hours of the same day
+
+
+@dataclass(frozen=True)
+class BillingPeriod:
+    start: datetime.date
+    end: datetime.date # The last day
+    months: float
+
+    @property
+    def days(self) -> int:
+        return (self.end - self.start).days + 1
+
+    def dates(self) -> list[datetime.date]:
+        return [self.start + datetime.timedelta(days=i) for i in range(self.days)]
+
+
+@dataclass
+class Bill:
+    lines: list[tuple[str, str, float]] = field(default_factory=list) # (name, detail, $). Credits are negative.
+    actual_days: int = 0
+    estimated_days: int = 0 # Past days that weren't recorded
+    forecast_days: int = 0
+
+    @property
+    def total(self) -> float:
+        return sum(amount for _, _, amount in self.lines)
+
+
+@dataclass
+class Plan:
+    """Net grid cost ($) from the controller's latest plan."""
+    today: float # The whole day: so far, plus the rest of it
+    coming: dict[datetime.date, float]
+
+
+@dataclass
+class CostlyTime:
+    date: datetime.date
+    start_slot: int
+    end_slot: int # Not included
+    kwh: float
+    cost: float
+    saving: float # If the energy was bought at the cheapest time that day instead
+
+    @property
+    def price(self) -> float:
+        return self.cost / self.kwh
+
+
+def _add_months(date: datetime.date, months: int) -> datetime.date:
+    year, month = divmod(date.year * 12 + date.month - 1 + months, 12)
+    return datetime.date(year, month + 1, min(date.day, calendar.monthrange(year, month + 1)[1]))
+
+
+def billing_period(first_day: datetime.date, frequency: str, date: datetime.date) -> BillingPeriod:
+    """The billing period that includes a date, given the first day of any bill."""
+    if frequency in FREQUENCY_DAYS:
+        length = FREQUENCY_DAYS[frequency]
+        start = first_day + datetime.timedelta(days=(date - first_day).days // length * length)
+        return BillingPeriod(start, start + datetime.timedelta(days=length - 1), length / DAYS_PER_MONTH)
+
+    length = FREQUENCY_MONTHS[frequency]
+    # Always counted from the first day, so bills starting on the 31st go back to it after a shorter month
+    count = ((date.year - first_day.year) * 12 + date.month - first_day.month) // length
+    if _add_months(first_day, count * length) > date:
+        count -= 1
+    start, next_start = (_add_months(first_day, n * length) for n in (count, count + 1))
+    return BillingPeriod(start, next_start - datetime.timedelta(days=1), length)
+
+
+def read_plan(output: dict[str, Any] | None, today: datetime.date) -> Plan | None:
+    """Costs from the plan sent to the dashboard, or None if it isn't from today."""
+    days = (output or {}).get("daily_profit_forecast") or []
+    if not days or days[0]["date"] != today.isoformat():
+        return None
+    return Plan(
+        today=-(output["profit_already_today"] + days[0]["profit"]),
+        coming={datetime.date.fromisoformat(day["date"]): -day["profit"] for day in days[1:]},
+    )
+
+
+def amount_for_period(item: dict[str, Any], period: BillingPeriod) -> float:
+    """A fee or grant's total over a billing period."""
+    if item["per"] == "bill":
+        return item["amount"]
+    if item["per"] == "day":
+        return item["amount"] * period.days
+    return item["amount"] * period.months / AMOUNT_MONTHS[item["per"]]
+
+
+def _slot_time(slot: int) -> str:
+    return f"{slot * SLOT_MINUTES // 60 % 24:02d}:{slot * SLOT_MINUTES % 60:02d}"
+
+
+def slot_range(start_slot: int, end_slot: int) -> str:
+    return f"{_slot_time(start_slot)} to {_slot_time(end_slot)}"
+
+
+def _window_slots(start: str, end: str) -> list[int]:
+    """Half hours that start inside a demand window. It can cross midnight, and the same start and end is all day."""
+    start_min, end_min = (int(value.split(":")[0]) * 60 + int(value.split(":")[1]) for value in (start, end))
+    minutes = [slot * SLOT_MINUTES for slot in range(SLOTS_PER_DAY)]
+    if start_min < end_min:
+        return [i for i, minute in enumerate(minutes) if start_min <= minute < end_min]
+    return [i for i, minute in enumerate(minutes) if minute >= start_min or minute < end_min]
+
+
+def forecast_bill(period: BillingPeriod, today: datetime.date, history: dict[datetime.date, DayCosts], plan: Plan | None,
+                  settings: dict[str, Any], demand: dict[str, Any] | None = None) -> Bill | None:
+    """
+    The whole period's bill: recorded days, then the plan, then the average day for the rest. None if there's nothing to
+    base it on. demand is the demand tariff's price ($/kW per month), start and end.
+    """
+    bill = Bill()
+    recorded = [history[date] for date in period.dates() if date < today and date in history]
+    missing = sum(1 for date in period.dates() if date < today and date not in history)
+    planned, unplanned = [], 0
+    for date in period.dates():
+        if date == today and plan:
+            planned.append(plan.today)
+        elif date > today and plan and date in plan.coming:
+            planned.append(plan.coming[date])
+        elif date >= today:
+            unplanned += 1
+    bill.actual_days, bill.estimated_days, bill.forecast_days = len(recorded), missing, len(planned) + unplanned
+
+    average = None
+    latest = [history[date].net_cost for date in sorted(history) if date < today][-AVERAGE_DAYS:] or list(plan.coming.values() if plan else [])
+    if latest:
+        average = sum(latest) / len(latest)
+    elif missing or unplanned:
+        return None
+
+    def days(count: int) -> str:
+        return f"{count} day{'' if count == 1 else 's'}"
+
+    if recorded:
+        import_kwh, export_kwh = (sum(sum(values) for values in column) for column in ([d.import_kwh for d in recorded], [d.export_kwh for d in recorded]))
+        bill.lines.append(("Imports so far", f"{import_kwh:.1f} kWh over {days(len(recorded))}", sum(sum(d.import_cost) for d in recorded)))
+        bill.lines.append(("Exports so far", f"{export_kwh:.1f} kWh over {days(len(recorded))}", -sum(sum(d.export_credit) for d in recorded)))
+    if missing:
+        bill.lines.append(("Days without a record", f"{days(missing)} at your average of ${average:.2f}", missing * average))
+    if planned:
+        bill.lines.append(("Planned days", f"{days(len(planned))}{', including today' if period.start <= today <= period.end else ''}, imports less exports", sum(planned)))
+    if unplanned:
+        bill.lines.append(("Remaining days", f"{days(unplanned)} at your average of ${average:.2f}", unplanned * average))
+
+    if settings["daily_charge"]:
+        bill.lines.append(("Daily charge", f"{days(period.days)} at {settings['daily_charge']:g} c", settings["daily_charge"] / 100 * period.days))
+    if demand:
+        slots = _window_slots(demand["start"], demand["end"])
+        peak_kw = max((day.import_kwh[slot] * 60 / SLOT_MINUTES for day in recorded for slot in slots), default=0.0)
+        bill.lines.append(("Demand charge", f"{peak_kw:.2f} kW peak so far at ${demand['price']:g}/kW per month", peak_kw * demand["price"] * period.months))
+    for key, sign in (("fees", 1), ("grants", -1)):
+        for item in settings[key]:
+            bill.lines.append((item["name"], f"${item['amount']:g} per {item['per']}", sign * amount_for_period(item, period)))
+    return bill
+
+
+def costliest_times(days: dict[datetime.date, DayCosts], limit: int = 5) -> list[CostlyTime]:
+    """
+    The times that cost the most to import, highest first. Each grows from its most expensive half hour to the ones
+    beside it, for as long as they cost at least half as much.
+    """
+    used: set[tuple[datetime.date, int]] = set()
+    times = []
+    ranked = sorted(((day.import_cost[slot], date, slot) for date, day in days.items() for slot in range(SLOTS_PER_DAY)), reverse=True)
+    for peak_cost, date, slot in ranked:
+        if peak_cost < 0.01:
+            break
+        if (date, slot) in used:
+            continue
+        day = days[date]
+
+        def belongs(i: int) -> bool:
+            return 0 <= i < SLOTS_PER_DAY and (date, i) not in used and day.import_cost[i] >= peak_cost / 2
+
+        start, end = slot, slot + 1
+        while belongs(start - 1):
+            start -= 1
+        while belongs(end):
+            end += 1
+        used.update((date, i) for i in range(start, end))
+        kwh, cost = sum(day.import_kwh[start:end]), sum(day.import_cost[start:end])
+        if kwh <= 0:
+            continue
+        cheapest = sum(sorted(day.import_price)[:CHEAPEST_SLOTS]) / CHEAPEST_SLOTS
+        times.append(CostlyTime(date, start, end, kwh, cost, max(cost - kwh * cheapest, 0.0)))
+    return sorted(times, key=lambda t: t.cost, reverse=True)[:limit] # Limited last, as a long time can cost more than a short peak
